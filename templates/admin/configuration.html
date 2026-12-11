@@ -106,6 +106,15 @@
           <button type="button" id="testZendeskBtn" class="inline-flex items-center gap-2 px-4 py-2 border border-gray-300 text-sm font-medium rounded-lg text-gray-700 bg-white hover:bg-gray-50 transition-colors">Test connection</button>
           <span id="zendesk-test-result" class="ml-3 text-sm"></span>
         </div>
+        <div class="mt-6 pt-5 border-t border-gray-100">
+          <h4 class="text-sm font-semibold text-gray-900">Sign in with Zendesk</h4>
+          <p class="text-xs text-gray-500 mt-1">Uses the same OAuth client. Allow the <strong>Authorization code</strong> grant on it and add the redirect URL <code class="font-mono">{{.ZendeskLoginRedirect}}</code>. Only Zendesk agents and admins can sign in.</p>
+          <label class="mt-3 flex items-center gap-2 text-sm text-gray-700">
+            <input type="hidden" name="zendesk_login_auto_provision" value="false">
+            <input type="checkbox" name="zendesk_login_auto_provision" value="true" {{if eq .Configs.zendesk_login_auto_provision "true"}}checked{{end}} class="rounded border-gray-300">
+            Create TicketPulse accounts automatically for Zendesk agents who sign in
+          </label>
+        </div>
       </div>
     </div>
   </div>

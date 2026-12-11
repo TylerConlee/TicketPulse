@@ -85,6 +85,7 @@ func (h *AppHandler) saveConfigurationSettings(r *http.Request) error {
 		"daily_alert_log_channel_name": r.FormValue("daily_alert_log_channel_name"),
 		"daily_alert_log_time":         r.FormValue("daily_alert_log_time"),
 		"daily_alert_log_timezone":     r.FormValue("daily_alert_log_timezone"),
+		CfgZendeskLoginAutoProvision:   lastFormValue(r, CfgZendeskLoginAutoProvision),
 	}
 
 	for key, value := range configs {
@@ -98,4 +99,15 @@ func (h *AppHandler) saveConfigurationSettings(r *http.Request) error {
 		}
 	}
 	return nil
+}
+
+// lastFormValue returns the last submitted value for key. Checkboxes are paired
+// with a hidden "false" input, so the checkbox value (if checked) comes last.
+func lastFormValue(r *http.Request, key string) string {
+	_ = r.ParseForm()
+	vals := r.Form[key]
+	if len(vals) == 0 {
+		return ""
+	}
+	return vals[len(vals)-1]
 }

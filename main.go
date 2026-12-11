@@ -57,6 +57,7 @@ func main() {
 	}
 
 	initSessionAndAuth()
+	checkLoginProviders(database)
 
 	configCache := services.NewConfigCache(database, 5*time.Minute)
 
@@ -156,12 +157,23 @@ func initDatabase() db.Database {
 }
 
 func loadEnvVariables() {
-	err := godotenv.Load()
-	if err != nil {
-		if os.Getenv("GOOGLE_CLIENT_ID") == "" || os.Getenv("GOOGLE_CLIENT_SECRET") == "" {
-			log.Fatal("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must be set")
-		}
+	// A .env file is optional; environment variables work on their own.
+	_ = godotenv.Load()
+}
+
+// checkLoginProviders makes sure at least one sign-in method can work. Google
+// needs GOOGLE_CLIENT_ID/SECRET; Sign in with Zendesk needs a Zendesk subdomain and
+// OAuth client, from the database or ZENDESK_* environment variables.
+func checkLoginProviders(database db.Database) {
+	zd := services.LoadZendeskSettings(func(key string) (string, error) {
+		return models.GetConfiguration(database, key)
+	})
+	zendeskLogin := zd.Subdomain != "" && zd.HasOAuth()
+	if !handlers.GoogleLoginEnabled() && !zendeskLogin {
+		log.Fatal("No sign-in method is configured. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, " +
+			"or set ZENDESK_SUBDOMAIN, ZENDESK_OAUTH_CLIENT_ID and ZENDESK_OAUTH_CLIENT_SECRET to use Sign in with Zendesk.")
 	}
+	slog.Info("Sign-in methods", "google", handlers.GoogleLoginEnabled(), "zendesk", zendeskLogin)
 }
 
 func initSessionAndAuth() {
@@ -296,7 +308,9 @@ func (app *App) setupRouter() *mux.Router {
 		authLimiter.SetTrustedProxies(strings.Split(proxyCIDRs, ","))
 	}
 
-	r.HandleFunc("/login", serveLoginPage).Methods("GET")
+	r.HandleFunc("/login", appHandler.LoginPageHandler).Methods("GET")
+	r.Handle("/auth/zendesk/login", authLimiter.Middleware(http.HandlerFunc(appHandler.ZendeskLoginHandler))).Methods("GET")
+	r.Handle("/auth/zendesk/callback", authLimiter.Middleware(http.HandlerFunc(appHandler.ZendeskCallbackHandler))).Methods("GET")
 	r.Handle("/auth/google/login", authLimiter.Middleware(http.HandlerFunc(appHandler.GoogleLoginHandler))).Methods("GET")
 	r.Handle("/auth/google/callback", authLimiter.Middleware(http.HandlerFunc(appHandler.GoogleCallbackHandler))).Methods("GET")
 	r.HandleFunc("/unauthorized", serveUnauthorizedPage).Methods("GET")
@@ -349,10 +363,6 @@ func (app *App) readyHandler(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(status)
-}
-
-func serveLoginPage(w http.ResponseWriter, r *http.Request) {
-	http.ServeFile(w, r, "templates/login.html")
 }
 
 func serveUnauthorizedPage(w http.ResponseWriter, r *http.Request) {

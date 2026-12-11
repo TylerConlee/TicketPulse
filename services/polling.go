@@ -131,6 +131,8 @@ func (ps *PollingService) PollOnce(ctx context.Context) (result PollingResult) {
 		return result
 	}
 
+	recordSLABreaches(ctx, ps.db, slaData, ps.clock.Now())
+
 	result.SLATicketsCount = len(slaTickets)
 	result.UpdatedTicketsCount = len(newUpdatedTickets)
 	log.Printf("Fetched %d SLA tickets and %d new/updated tickets", len(slaTickets), len(newUpdatedTickets))
@@ -202,4 +204,17 @@ func deduplicateTickets(slices ...[]zendesk.Ticket) []zendesk.Ticket {
 		}
 	}
 	return result
+}
+
+// recordSLABreaches logs breached, still-active SLA metrics for account health.
+func recordSLABreaches(ctx context.Context, database db.Database, slaData map[int64]SLAInfo, now time.Time) {
+	for ticketID, info := range slaData {
+		for _, m := range info.PolicyMetrics {
+			if m.Stage == "active" && !m.BreachAt.IsZero() && m.BreachAt.Before(now) {
+				if err := models.RecordSLABreach(ctx, database, ticketID, m.Metric, m.BreachAt); err != nil {
+					log.Printf("Failed to record SLA breach for ticket %d: %v", ticketID, err)
+				}
+			}
+		}
+	}
 }

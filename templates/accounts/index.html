@@ -1,0 +1,98 @@
+{{define "content"}}
+{{if not .CSEnabled}}
+<div class="bg-white rounded-xl border border-gray-200 shadow-sm p-8 text-center max-w-2xl mx-auto">
+  <h2 class="text-lg font-semibold text-gray-900">Customer Success is turned off</h2>
+  <p class="text-sm text-gray-500 mt-2">TicketPulse can score every Zendesk organization's health from its tickets, CSAT and SLA breaches, flag renewals, and alert you when watched accounts need attention.</p>
+  {{if eq .User.Role "admin"}}
+  <a href="/admin/customer-success" class="mt-5 inline-flex px-4 py-2 rounded-lg bg-brand-600 text-white text-sm font-medium hover:bg-brand-700">Set up Customer Success</a>
+  {{else}}
+  <p class="text-sm text-gray-500 mt-4">Ask an admin to turn it on.</p>
+  {{end}}
+</div>
+{{else}}
+<div class="space-y-5">
+  <!-- Summary tiles -->
+  <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
+    {{template "acct_tile" (dict "Label" "At risk" "Count" (index .Counts "at_risk") "View" "at_risk" "Active" (eq .View "at_risk") "Tone" "red")}}
+    {{template "acct_tile" (dict "Label" "Watch" "Count" (index .Counts "watch") "View" "watch" "Active" (eq .View "watch") "Tone" "amber")}}
+    {{template "acct_tile" (dict "Label" "Healthy" "Count" (index .Counts "healthy") "View" "healthy" "Active" (eq .View "healthy") "Tone" "green")}}
+    {{template "acct_tile" (dict "Label" "In renewal window" "Count" (index .Counts "renewal") "View" "renewal" "Active" (eq .View "renewal") "Tone" "brand")}}
+    {{template "acct_tile" (dict "Label" "Watched" "Count" (index .Counts "watched") "View" "watched" "Active" (eq .View "watched") "Tone" "gray")}}
+  </div>
+
+  <div class="bg-white rounded-xl border border-gray-200 shadow-sm">
+    <div class="px-5 py-3 border-b border-gray-100 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-1 text-sm">
+        <a href="/accounts" class="px-3 py-1.5 rounded-lg {{if not .View}}bg-brand-50 text-brand-700 font-medium{{else}}text-gray-600 hover:bg-gray-50{{end}}">Active ({{index .Counts "all"}})</a>
+        <a href="/accounts?view=mine" class="px-3 py-1.5 rounded-lg {{if eq .View "mine"}}bg-brand-50 text-brand-700 font-medium{{else}}text-gray-600 hover:bg-gray-50{{end}}">Mine ({{index .Counts "mine"}})</a>
+        <a href="/accounts?view=all" class="px-3 py-1.5 rounded-lg {{if eq .View "all"}}bg-brand-50 text-brand-700 font-medium{{else}}text-gray-600 hover:bg-gray-50{{end}}">All {{.TotalSynced}}</a>
+      </div>
+      <form method="GET" action="/accounts" class="flex items-center gap-2">
+        {{if .View}}<input type="hidden" name="view" value="{{.View}}">{{end}}
+        <input type="search" name="q" value="{{.Query}}" placeholder="Search accounts or tiers" class="w-56 rounded-lg border border-gray-300 px-3 py-1.5 text-sm">
+        <select name="sort" class="rounded-lg border border-gray-300 px-2 py-1.5 text-sm">
+          <option value="" {{if not .Sort}}selected{{end}}>Worst health first</option>
+          <option value="renewal" {{if eq .Sort "renewal"}}selected{{end}}>Renewing soonest</option>
+          <option value="value" {{if eq .Sort "value"}}selected{{end}}>Highest value</option>
+          <option value="name" {{if eq .Sort "name"}}selected{{end}}>Name</option>
+        </select>
+        <button class="px-3 py-1.5 rounded-lg bg-brand-600 text-white text-sm font-medium hover:bg-brand-700">Apply</button>
+      </form>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="min-w-full text-sm">
+        <thead class="bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wide">
+          <tr>
+            <th class="px-5 py-2">Account</th>
+            <th class="px-5 py-2">Health</th>
+            <th class="px-5 py-2">Top signal</th>
+            <th class="px-5 py-2 text-right">Open</th>
+            <th class="px-5 py-2">Renewal</th>
+            <th class="px-5 py-2 text-right">Value</th>
+            <th class="px-5 py-2">Owner</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-100">
+          {{range .Accounts}}
+          <tr class="hover:bg-gray-50">
+            <td class="px-5 py-2.5">
+              <a href="/accounts/{{.OrgID}}" class="font-medium text-gray-900 hover:text-brand-700">{{.Name}}</a>
+              {{if .Watched}}<span title="Watched" class="ml-1 text-amber-500">&#9733;</span>{{end}}
+              {{if .Tier}}<span class="ml-1 text-xs text-gray-500">{{.Tier}}</span>{{end}}
+            </td>
+            <td class="px-5 py-2.5">{{template "health_pill" .Health}}</td>
+            <td class="px-5 py-2.5 text-gray-600">{{with worstSignal .Health}}{{.Label}} <span class="text-gray-400">({{.Detail}})</span>{{else}}<span class="text-gray-400">None</span>{{end}}</td>
+            <td class="px-5 py-2.5 text-right tabular-nums">{{.Activity.OpenTickets}}</td>
+            <td class="px-5 py-2.5 whitespace-nowrap">
+              {{if ge .Health.DaysToRenewal 0}}
+                <span class="{{if .Health.RenewalAtRisk}}text-red-700 font-medium{{else if .Health.InRenewal}}text-brand-700 font-medium{{else}}text-gray-600{{end}}">{{.Health.DaysToRenewal}} days</span>
+              {{else if .RenewalDate}}<span class="text-gray-400">{{.RenewalDate}}</span>
+              {{else}}<span class="text-gray-300">&ndash;</span>{{end}}
+            </td>
+            <td class="px-5 py-2.5 text-right tabular-nums text-gray-700">{{money .ContractValue}}</td>
+            <td class="px-5 py-2.5 text-gray-600">{{if .OwnerName}}{{.OwnerName}}{{else}}<span class="text-gray-300">Unassigned</span>{{end}}</td>
+          </tr>
+          {{else}}
+          <tr><td colspan="7" class="px-5 py-10 text-center text-gray-500">
+            {{if eq .TotalSynced 0}}No organizations synced yet. The first sync runs within a few minutes of turning Customer Success on.{{else}}No accounts match.{{end}}
+          </td></tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{with .Sync}}{{if not .At.IsZero}}
+    <div class="px-5 py-2.5 border-t border-gray-100 text-xs text-gray-400">
+      Last synced {{ago .At}}{{if .Backfilling}}. Still loading ticket history{{end}}{{if .Err}} &middot; <span class="text-red-600">Last sync failed: {{.Err}}</span>{{end}}
+    </div>
+    {{end}}{{end}}
+  </div>
+</div>
+{{end}}
+{{end}}
+
+{{define "acct_tile"}}
+<a href="/accounts?view={{.View}}" class="block rounded-xl border p-4 transition-colors {{if .Active}}border-brand-500 bg-brand-50{{else}}border-gray-200 bg-white hover:border-gray-300{{end}}">
+  <p class="text-xs font-medium text-gray-500">{{.Label}}</p>
+  <p class="mt-1 text-2xl font-semibold tabular-nums {{if eq .Tone "red"}}text-red-700{{else if eq .Tone "amber"}}text-amber-700{{else if eq .Tone "green"}}text-green-700{{else if eq .Tone "brand"}}text-brand-700{{else}}text-gray-900{{end}}">{{.Count}}</p>
+</a>
+{{end}}

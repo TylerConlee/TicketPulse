@@ -38,6 +38,7 @@ type App struct {
 	SlackService     *services.SlackService
 	DashboardService *services.DashboardService
 	SchedulerService *services.SchedulerService
+	CSService        *services.CSService
 	configNotify     chan struct{}
 }
 
@@ -123,6 +124,9 @@ func main() {
 		go pollingService.StartPolling(ctx)
 
 		go app.SchedulerService.StartScheduler(ctx)
+
+		app.CSService = services.NewCSService(database, configCache, slackService)
+		go app.CSService.Start(ctx)
 	}()
 
 	quit := make(chan os.Signal, 1)
@@ -443,6 +447,15 @@ func (app *App) setupProtectedRoutes(r *mux.Router, appHandler *handlers.AppHand
 		appHandler.AlertsHistoryHandler(w, r)
 	}).Methods("GET")
 
+	protected.HandleFunc("/accounts", func(w http.ResponseWriter, r *http.Request) {
+		appHandler.AccountsHandler(w, r, app.CSService)
+	}).Methods("GET")
+	protected.HandleFunc("/accounts/{id:[0-9]+}", func(w http.ResponseWriter, r *http.Request) {
+		appHandler.AccountDetailHandler(w, r, app.SlackService)
+	}).Methods("GET")
+	protected.HandleFunc("/accounts/{id:[0-9]+}/watch", appHandler.AccountWatchHandler).Methods("POST")
+	protected.HandleFunc("/accounts/{id:[0-9]+}/owner", appHandler.AccountOwnerHandler).Methods("POST")
+
 	protected.HandleFunc("/setup", appHandler.SetupHandler).Methods("GET", "POST")
 	protected.HandleFunc("/setup/test-zendesk", appHandler.TestZendeskHandler).Methods("POST")
 	protected.HandleFunc("/setup/test-slack", appHandler.TestSlackHandler).Methods("POST")
@@ -462,6 +475,9 @@ func (app *App) setupAdminRoutes(protected *mux.Router, appHandler *handlers.App
 	admin.HandleFunc("/users/new", appHandler.NewUserHandler).Methods("GET", "POST")
 	admin.HandleFunc("/tags", appHandler.TagManagementHandler).Methods("GET")
 	admin.HandleFunc("/tag/delete/{id}", appHandler.DeleteTagAlertHandler).Methods("POST")
+	admin.HandleFunc("/customer-success", func(w http.ResponseWriter, r *http.Request) {
+		appHandler.CSSettingsHandler(w, r, app.SlackService, app.CSService)
+	}).Methods("GET", "POST")
 	admin.HandleFunc("/diagnostics", func(w http.ResponseWriter, r *http.Request) {
 		appHandler.DiagnosticsHandler(w, r, app.SlackService)
 	}).Methods("GET")

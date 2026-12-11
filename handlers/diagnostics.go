@@ -160,3 +160,27 @@ func init() {
 		return *p
 	}
 }
+
+func init() {
+	// dict builds a map for passing several values to a sub-template.
+	funcMap["dict"] = func(kv ...interface{}) map[string]interface{} {
+		m := make(map[string]interface{}, len(kv)/2)
+		for i := 0; i+1 < len(kv); i += 2 {
+			if k, ok := kv[i].(string); ok {
+				m[k] = kv[i+1]
+			}
+		}
+		return m
+	}
+	// worstSignal returns the largest negative health signal, or nil.
+	funcMap["worstSignal"] = func(h services.HealthResult) *services.HealthSignal {
+		var worst *services.HealthSignal
+		for i := range h.Signals {
+			if h.Signals[i].Points < 0 && (worst == nil || h.Signals[i].Points < worst.Points) {
+				worst = &h.Signals[i]
+			}
+		}
+		return worst
+	}
+	funcMap["neg"] = func(n int) int { return -n }
+}

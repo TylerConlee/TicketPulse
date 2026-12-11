@@ -94,3 +94,70 @@ func TestTemplates_Login(t *testing.T) {
 	require.Contains(t, buf.String(), "Sign in with Zendesk")
 	require.Contains(t, buf.String(), "Sign in with Google")
 }
+
+func sampleScored() []services.ScoredAccount {
+	return []services.ScoredAccount{{
+		CSAccountRow: models.CSAccountRow{CSOrg: models.CSOrg{OrgID: 1, Name: "Acme", Tier: "Enterprise", RenewalDate: "2027-01-10", ContractValue: 250000}, Watched: true},
+		Activity:     &models.OrgActivity{OpenTickets: 3, UrgentOpen: 1, TotalTickets: 20},
+		Health: services.HealthResult{Score: 62, Band: services.BandWatch, DaysToRenewal: 30, InRenewal: true, RenewalAtRisk: true, DaysSinceLast: 2,
+			Signals: []services.HealthSignal{{Key: "urgent_open", Label: "High-priority tickets open", Detail: "1 open", Points: -8}, {Key: "good_csat", Label: "Positive CSAT", Detail: "1", Points: 2}}},
+		Owner: &models.User{ID: 1, Name: "Olive"},
+	}}
+}
+
+func TestTemplates_Accounts(t *testing.T) {
+	chdirRepoRoot(t)
+	d := baseData("Accounts")
+	d["CSEnabled"] = true
+	d["Settings"] = services.DefaultCustomerSuccessSettings()
+	d["Sync"] = services.CSSyncResult{At: time.Now(), Backfilling: true}
+	d["Accounts"] = toAccountViews(sampleScored())
+	d["Counts"] = map[string]int{"all": 1, "watch": 1, "renewal": 1, "watched": 1}
+	d["View"] = ""
+	d["Query"] = ""
+	d["Sort"] = ""
+	d["Subdomain"] = "acme"
+	d["TotalSynced"] = 1
+	out := renderPage(t, "templates/accounts/index.html", d)
+	require.Contains(t, out, "Acme")
+	require.Contains(t, out, "$250,000")
+	require.Contains(t, out, "High-priority tickets open")
+
+	d["CSEnabled"] = false
+	require.Contains(t, renderPage(t, "templates/accounts/index.html", d), "Customer Success is turned off")
+}
+
+func TestTemplates_AccountDetail(t *testing.T) {
+	chdirRepoRoot(t)
+	d := baseData("Acme")
+	d["Account"] = toAccountViews(sampleScored())[0]
+	d["Settings"] = services.DefaultCustomerSuccessSettings()
+	d["Subdomain"] = "acme"
+	d["HealthHistoryJSON"] = `[{"Date":"2026-12-10","Score":70}]`
+	d["WeeklyJSON"] = `[]`
+	d["HasHistory"] = true
+	d["Users"] = []models.User{{ID: 1, Name: "Olive"}}
+	d["SlackChannels"] = buildChannelList(nil)
+	d["Tickets"] = []services.TicketSummary{{ID: 9, Subject: "Login broken", Status: "open", Priority: "urgent", UpdatedAt: time.Now()}}
+	out := renderPage(t, "templates/accounts/detail.html", d)
+	require.Contains(t, out, "Why this score")
+	require.Contains(t, out, "Login broken")
+	require.Contains(t, out, "Renewal at risk")
+}
+
+func TestTemplates_CSSettings(t *testing.T) {
+	chdirRepoRoot(t)
+	d := baseData("Customer Success Settings")
+	s := services.DefaultCustomerSuccessSettings()
+	s.RenewalDateField = "legacy_field"
+	d["Settings"] = s
+	d["EscalationTags"] = "escalated"
+	d["SlackChannels"] = buildChannelList(nil)
+	d["Saved"] = true
+	d["Weekdays"] = []string{"Monday"}
+	d["SyncedOrgs"] = 3
+	d["OrgFields"] = []services.OrgField{{Key: "renewal", Title: "Renewal date", Type: "date", Active: true}}
+	out := renderPage(t, "templates/admin/customer_success.html", d)
+	require.Contains(t, out, "Organization field mapping")
+	require.Contains(t, out, `value="legacy_field" selected`, "a mapped field missing from Zendesk stays visible")
+}

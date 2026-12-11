@@ -32,9 +32,16 @@ type ZendeskClient struct {
 	client     *zendesk.Client
 	httpClient *http.Client
 	Subdomain  string
-	Email      string
-	APIToken   string
-	DB         db.Database
+	// BaseURL is the API origin (https://{subdomain}.zendesk.com unless overridden).
+	BaseURL string
+	// Email and APIToken are only used by the legacy API-token auth mode.
+	Email    string
+	APIToken string
+	DB       db.Database
+	Settings ZendeskSettings
+
+	auth            ZendeskAuthenticator
+	authInTransport bool
 
 	requesterCache    map[int64]*User
 	organizationCache map[int64]*Organization
@@ -96,41 +103,57 @@ func NewZendeskClient(db db.Database) (*ZendeskClient, error) {
 
 // NewZendeskClientWithHTTP initializes a new ZendeskClient with a custom HTTP client.
 // This is useful for testing with httptest.Server.
-func NewZendeskClientWithHTTP(db db.Database, httpClient *http.Client) (*ZendeskClient, error) {
-	subdomain, err := models.GetConfiguration(db, "zendesk_subdomain")
-	if err != nil || subdomain == "" {
-		return nil, fmt.Errorf("failed to retrieve Zendesk subdomain")
-	}
-	email, err := models.GetConfiguration(db, "zendesk_email")
-	if err != nil || email == "" {
-		return nil, fmt.Errorf("failed to retrieve Zendesk email")
-	}
-	apiToken, err := models.GetConfiguration(db, "zendesk_api_key")
-	if err != nil || apiToken == "" {
-		return nil, fmt.Errorf("failed to retrieve Zendesk API token")
-	}
+func NewZendeskClientWithHTTP(database db.Database, httpClient *http.Client) (*ZendeskClient, error) {
+	settings := LoadZendeskSettings(func(key string) (string, error) {
+		return models.GetConfiguration(database, key)
+	})
+	return NewZendeskClientFromSettings(settings, database, httpClient)
+}
 
-	client, err := zendesk.NewClient(nil)
+// NewZendeskClientWithConfig initializes a ZendeskClient using a ConfigCache instead of direct DB reads.
+func NewZendeskClientWithConfig(configCache *ConfigCache, httpClient *http.Client) (*ZendeskClient, error) {
+	return NewZendeskClientFromSettings(LoadZendeskSettings(configCache.Get), configCache.db, httpClient)
+}
+
+// NewZendeskClientFromSettings builds a client for already-resolved settings.
+func NewZendeskClientFromSettings(settings ZendeskSettings, database db.Database, httpClient *http.Client) (*ZendeskClient, error) {
+	if err := settings.Validate(); err != nil {
+		return nil, err
+	}
+	if httpClient == nil {
+		httpClient = &http.Client{}
+	}
+	auth := settings.Authenticator(httpClient)
+	authed := newZendeskHTTPClient(httpClient, auth)
+
+	// The go-zendesk library adds no Authorization header when no credential is
+	// set; the auth transport supplies it (and refreshes OAuth tokens).
+	client, err := zendesk.NewClient(authed)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Zendesk client: %v", err)
 	}
-	client.SetSubdomain(subdomain)
-	client.SetCredential(zendesk.NewAPITokenCredential(email, apiToken))
+	if err := client.SetEndpointURL(settings.BaseURL() + "/api/v2"); err != nil {
+		return nil, fmt.Errorf("failed to set Zendesk endpoint: %v", err)
+	}
 
 	return &ZendeskClient{
 		client:            client,
-		httpClient:        httpClient,
-		Subdomain:         subdomain,
-		Email:             email,
-		APIToken:          apiToken,
-		DB:                db,
+		httpClient:        authed,
+		Subdomain:         settings.Subdomain,
+		BaseURL:           settings.BaseURL(),
+		Email:             settings.Email,
+		APIToken:          settings.APIToken,
+		DB:                database,
+		Settings:          settings,
+		auth:              auth,
+		authInTransport:   true,
 		requesterCache:    make(map[int64]*User),
 		organizationCache: make(map[int64]*Organization),
 	}, nil
 }
 
 // NewZendeskClientForTesting creates a ZendeskClient for testing without database configuration.
-// It accepts the credentials directly and uses the provided HTTP client.
+// It accepts legacy credentials directly and uses the provided HTTP client.
 func NewZendeskClientForTesting(subdomain, email, apiToken string, httpClient *http.Client) *ZendeskClient {
 	return &ZendeskClient{
 		client:            nil,
@@ -144,40 +167,49 @@ func NewZendeskClientForTesting(subdomain, email, apiToken string, httpClient *h
 	}
 }
 
-// NewZendeskClientWithConfig initializes a ZendeskClient using a ConfigCache instead of direct DB reads.
-func NewZendeskClientWithConfig(configCache *ConfigCache, httpClient *http.Client) (*ZendeskClient, error) {
-	subdomain, err := configCache.Get("zendesk_subdomain")
-	if err != nil || subdomain == "" {
-		return nil, fmt.Errorf("failed to retrieve Zendesk subdomain")
+// apiURL returns the absolute URL for a Zendesk API path such as "/api/v2/tags".
+func (zc *ZendeskClient) apiURL(path string) string {
+	base := zc.BaseURL
+	if base == "" {
+		base = zendeskBaseURL(zc.Subdomain)
 	}
-	email, err := configCache.Get("zendesk_email")
-	if err != nil || email == "" {
-		return nil, fmt.Errorf("failed to retrieve Zendesk email")
-	}
-	apiToken, err := configCache.Get("zendesk_api_key")
-	if err != nil || apiToken == "" {
-		return nil, fmt.Errorf("failed to retrieve Zendesk API token")
-	}
-
-	client, err := zendesk.NewClient(nil)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create Zendesk client: %v", err)
-	}
-	client.SetSubdomain(subdomain)
-	client.SetCredential(zendesk.NewAPITokenCredential(email, apiToken))
-
-	return &ZendeskClient{
-		client:            client,
-		httpClient:        httpClient,
-		Subdomain:         subdomain,
-		Email:             email,
-		APIToken:          apiToken,
-		DB:                configCache.db,
-		requesterCache:    make(map[int64]*User),
-		organizationCache: make(map[int64]*Organization),
-	}, nil
+	return base + path
 }
 
+// do sends an authenticated request to Zendesk.
+func (zc *ZendeskClient) do(req *http.Request) (*http.Response, error) {
+	if !zc.authInTransport {
+		auth := zc.auth
+		if auth == nil {
+			auth = &APITokenAuth{Email: zc.Email, Token: zc.APIToken}
+		}
+		if err := auth.Apply(req.Context(), req); err != nil {
+			return nil, err
+		}
+	}
+	if zc.httpClient == nil {
+		zc.httpClient = &http.Client{Timeout: 60 * time.Second}
+	}
+	return zc.httpClient.Do(req)
+}
+
+// getJSON performs an authenticated GET and decodes a 200 response into out.
+func (zc *ZendeskClient) getJSON(ctx context.Context, url string, out interface{}) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := zc.do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("zendesk returned status %s", resp.Status)
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
+}
 
 func processTickets(ctx context.Context, db db.Database, tickets []zendesk.Ticket, slaData map[int64]SLAInfo, sseServer *middlewares.SSEServer, slackService *SlackService, zc *ZendeskClient, pollingState *PollingState) {
 	userAlerts, err := models.GetAllTagAlerts(db)
@@ -199,36 +231,36 @@ func processTickets(ctx context.Context, db db.Database, tickets []zendesk.Ticke
 
 		matchedAlerts := matchAlertsForTicket(ticket, tagIndex)
 		for _, alert := range matchedAlerts {
-		switch alert.AlertType {
-		case AlertTypeNewTicket:
-			if isNewTicket(ticket) {
-				logging.Debug(logging.AreaPolling, "Ticket #%d: new_ticket -> sending alert", ticket.ID)
-				sendGenericAlert(ctx, db, alert, ticket, slaData, slackService, zc)
-			} else {
-				models.CreateSkippedAlert(ctx, db, models.SkippedAlert{
-					TicketID:   int64(ticket.ID),
-					UserID:     int64(alert.User.ID),
-					Tag:        alert.Tag,
-					AlertType:  alert.AlertType,
-					SkipReason: models.SkipReasonNewTicketOutsideWindow,
-				})
+			switch alert.AlertType {
+			case AlertTypeNewTicket:
+				if isNewTicket(ticket) {
+					logging.Debug(logging.AreaPolling, "Ticket #%d: new_ticket -> sending alert", ticket.ID)
+					sendGenericAlert(ctx, db, alert, ticket, slaData, slackService, zc)
+				} else {
+					models.CreateSkippedAlert(ctx, db, models.SkippedAlert{
+						TicketID:   int64(ticket.ID),
+						UserID:     int64(alert.User.ID),
+						Tag:        alert.Tag,
+						AlertType:  alert.AlertType,
+						SkipReason: models.SkipReasonNewTicketOutsideWindow,
+					})
+				}
+			case AlertTypeTicketUpdate:
+				skipReason := shouldSendUpdateAlertWithReason(ticket, pollingState, zc)
+				if skipReason == "" {
+					sendGenericAlert(ctx, db, alert, ticket, slaData, slackService, zc)
+				} else {
+					models.CreateSkippedAlert(ctx, db, models.SkippedAlert{
+						TicketID:   int64(ticket.ID),
+						UserID:     int64(alert.User.ID),
+						Tag:        alert.Tag,
+						AlertType:  alert.AlertType,
+						SkipReason: skipReason,
+					})
+				}
+			case AlertTypeSLABreach, AlertTypeSLAReply, AlertTypeSLAResolution:
+				handleSLAAlerts(ctx, db, alert, ticket, slaData, slackService, zc)
 			}
-		case AlertTypeTicketUpdate:
-			skipReason := shouldSendUpdateAlertWithReason(ticket, pollingState, zc)
-			if skipReason == "" {
-				sendGenericAlert(ctx, db, alert, ticket, slaData, slackService, zc)
-			} else {
-				models.CreateSkippedAlert(ctx, db, models.SkippedAlert{
-					TicketID:   int64(ticket.ID),
-					UserID:     int64(alert.User.ID),
-					Tag:        alert.Tag,
-					AlertType:  alert.AlertType,
-					SkipReason: skipReason,
-				})
-			}
-		case AlertTypeSLABreach, AlertTypeSLAReply, AlertTypeSLAResolution:
-			handleSLAAlerts(ctx, db, alert, ticket, slaData, slackService, zc)
-		}
 		}
 		processedTickets[ticket.ID] = true
 	}
@@ -553,16 +585,15 @@ func (zc *ZendeskClient) GetRequesterByID(userID int64) (*User, error) {
 		return cached, nil
 	}
 
-	endpoint := fmt.Sprintf("https://%s.zendesk.com/api/v2/users/%d.json", zc.Subdomain, userID)
+	endpoint := zc.apiURL(fmt.Sprintf("/api/v2/users/%d.json", userID))
 
 	req, err := http.NewRequest("GET", endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.SetBasicAuth(zc.Email+"/token", zc.APIToken)
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := zc.httpClient.Do(req)
+	resp, err := zc.do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -590,16 +621,15 @@ func (zc *ZendeskClient) GetOrganizationByID(organizationID int64) (*Organizatio
 		return cached, nil
 	}
 
-	endpoint := fmt.Sprintf("https://%s.zendesk.com/api/v2/organizations/%d.json", zc.Subdomain, organizationID)
+	endpoint := zc.apiURL(fmt.Sprintf("/api/v2/organizations/%d.json", organizationID))
 
 	req, err := http.NewRequest("GET", endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.SetBasicAuth(zc.Email+"/token", zc.APIToken)
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := zc.httpClient.Do(req)
+	resp, err := zc.do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -677,17 +707,16 @@ func (zc *ZendeskClient) GetLastPublicCommentTime(ticketID int64) (time.Time, bo
 // It paginates through all results and returns deduplicated tag names.
 func (zc *ZendeskClient) ListAllTags() ([]string, error) {
 	var allTags []string
-	nextPage := fmt.Sprintf("https://%s.zendesk.com/api/v2/tags?page[size]=100", zc.Subdomain)
+	nextPage := zc.apiURL("/api/v2/tags?page[size]=100")
 
 	for nextPage != "" {
 		req, err := http.NewRequest("GET", nextPage, nil)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create request: %w", err)
 		}
-		req.SetBasicAuth(zc.Email+"/token", zc.APIToken)
 		req.Header.Set("Content-Type", "application/json")
 
-		resp, err := zc.httpClient.Do(req)
+		resp, err := zc.do(req)
 		if err != nil {
 			return nil, fmt.Errorf("failed to fetch tags: %w", err)
 		}

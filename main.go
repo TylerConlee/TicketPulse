@@ -105,7 +105,7 @@ func main() {
 			return
 		}
 
-		zendeskClient, err := services.NewZendeskClient(database)
+		zendeskClient, err := services.NewZendeskClientWithConfig(configCache, &http.Client{})
 		if err != nil {
 			slog.Error("Failed to initialize Zendesk client for Slack service", "error", err)
 		} else {
@@ -257,12 +257,8 @@ func (app *App) checkSlackPolling(startPollingChan chan struct{}) {
 }
 
 func (app *App) checkZendeskConfig() bool {
-	requiredConfigs := []string{"zendesk_subdomain", "zendesk_email", "zendesk_api_key"}
-	for _, key := range requiredConfigs {
-		value, err := app.ConfigCache.Get(key)
-		if err != nil || value == "" {
-			return false
-		}
+	if err := services.LoadZendeskSettings(app.ConfigCache.Get).Validate(); err != nil {
+		return false
 	}
 	botToken, err := app.ConfigCache.Get("slack_bot_token")
 	if err != nil || botToken == "" {

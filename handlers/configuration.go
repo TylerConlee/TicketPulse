@@ -27,7 +27,8 @@ func (h *AppHandler) ConfigurationHandler(w http.ResponseWriter, r *http.Request
 	if r.Method == "POST" {
 		err := h.saveConfigurationSettings(r)
 		if err != nil {
-			http.Error(w, "Unable to save configuration", http.StatusInternalServerError)
+			log.Printf("Configuration save failed: %v", err)
+			http.Error(w, "Unable to save configuration: "+err.Error(), http.StatusBadRequest)
 			return
 		}
 
@@ -63,6 +64,7 @@ func (h *AppHandler) ConfigurationHandler(w http.ResponseWriter, r *http.Request
 		return
 	}
 	data["Configs"] = maskedConfigs
+	data["ZendeskLoginRedirect"] = zendeskLoginRedirectURL()
 	data["SlackChannels"] = buildChannelList(slackService)
 
 	h.renderTemplate(w, "templates/admin/configuration.html", data)
@@ -71,13 +73,13 @@ func (h *AppHandler) ConfigurationHandler(w http.ResponseWriter, r *http.Request
 // saveConfigurationSettings saves the updated configuration settings to the database.
 // Sensitive values that match the placeholder are skipped (user didn't change them).
 func (h *AppHandler) saveConfigurationSettings(r *http.Request) error {
+	if err := h.saveZendeskForm(r); err != nil {
+		return err
+	}
 	configs := map[string]string{
 		"daily_summary_enabled":        r.FormValue("daily_summary_enabled"),
 		"slack_app_token":              r.FormValue("slack_app_token"),
 		"slack_bot_token":              r.FormValue("slack_bot_token"),
-		"zendesk_api_key":              r.FormValue("zendesk_api_key"),
-		"zendesk_subdomain":            r.FormValue("zendesk_subdomain"),
-		"zendesk_email":                r.FormValue("zendesk_email"),
 		"daily_alert_log_enabled":      r.FormValue("daily_alert_log_enabled"),
 		"daily_alert_log_channel_id":   r.FormValue("daily_alert_log_channel_id"),
 		"daily_alert_log_channel_name": r.FormValue("daily_alert_log_channel_name"),

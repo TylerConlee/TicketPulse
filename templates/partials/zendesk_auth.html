@@ -1,0 +1,89 @@
+{{define "zendesk_auth_fields"}}
+{{$mode := index .Configs "zendesk_auth_mode"}}
+{{if not $mode}}{{if index .Configs "zendesk_api_key"}}{{if not (index .Configs "zendesk_oauth_client_id")}}{{$mode = "api_token"}}{{end}}{{end}}{{end}}
+{{if not $mode}}{{$mode = "oauth"}}{{end}}
+<div class="space-y-5" data-zd-auth>
+  <div>
+    <label for="zendesk_subdomain" class="block text-sm font-medium text-gray-700 mb-1">Subdomain</label>
+    <div class="flex items-center">
+      <input type="text" name="zendesk_subdomain" id="zendesk_subdomain" value="{{index .Configs "zendesk_subdomain"}}" placeholder="yourcompany" required class="flex-1 rounded-l-lg border border-gray-300 px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none">
+      <span class="inline-flex items-center px-3 py-2 border border-l-0 border-gray-300 rounded-r-lg bg-gray-50 text-sm text-gray-500">.zendesk.com</span>
+    </div>
+  </div>
+
+  <fieldset>
+    <legend class="block text-sm font-medium text-gray-700 mb-2">Authentication</legend>
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <label class="flex items-start gap-3 rounded-lg border border-gray-200 p-3 cursor-pointer has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50">
+        <input type="radio" name="zendesk_auth_mode" value="oauth" class="mt-0.5" {{if eq $mode "oauth"}}checked{{end}}>
+        <span>
+          <span class="block text-sm font-medium text-gray-900">OAuth client <span class="ml-1 text-xs font-semibold text-green-700">Recommended</span></span>
+          <span class="block text-xs text-gray-500 mt-0.5">Short-lived tokens via the client credentials grant.</span>
+        </span>
+      </label>
+      <label class="flex items-start gap-3 rounded-lg border border-gray-200 p-3 cursor-pointer has-[:checked]:border-amber-500 has-[:checked]:bg-amber-50">
+        <input type="radio" name="zendesk_auth_mode" value="api_token" class="mt-0.5" {{if eq $mode "api_token"}}checked{{end}}>
+        <span>
+          <span class="block text-sm font-medium text-gray-900">API token <span class="ml-1 text-xs font-semibold text-amber-700">Legacy</span></span>
+          <span class="block text-xs text-gray-500 mt-0.5">Stops working April 30, 2027.</span>
+        </span>
+      </label>
+    </div>
+  </fieldset>
+
+  <div data-zd-mode="oauth" class="space-y-4 {{if ne $mode "oauth"}}hidden{{end}}">
+    <div>
+      <label for="zendesk_oauth_client_id" class="block text-sm font-medium text-gray-700 mb-1">OAuth client identifier</label>
+      <input type="text" name="zendesk_oauth_client_id" id="zendesk_oauth_client_id" value="{{index .Configs "zendesk_oauth_client_id"}}" placeholder="ticketpulse" autocomplete="off" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-mono focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none">
+    </div>
+    <div>
+      <label for="zendesk_oauth_client_secret" class="block text-sm font-medium text-gray-700 mb-1">OAuth client secret</label>
+      <input type="password" name="zendesk_oauth_client_secret" id="zendesk_oauth_client_secret" value="" placeholder="{{if index .Configs "zendesk_oauth_client_secret"}}Value is set (leave blank to keep){{else}}Paste the secret shown when you created the client{{end}}" autocomplete="off" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-mono focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none">
+    </div>
+    <details class="rounded-lg bg-gray-50 border border-gray-200 px-4 py-3 text-xs text-gray-600">
+      <summary class="cursor-pointer font-medium text-gray-700">How to create the OAuth client</summary>
+      <ol class="list-decimal ml-4 mt-2 space-y-1">
+        <li>Sign in to Zendesk as the agent TicketPulse should act as. A dedicated service account is best: Zendesk credits every note and update made with these tokens to the client's creator.</li>
+        <li>Admin Center &rsaquo; Apps and integrations &rsaquo; APIs &rsaquo; OAuth Clients &rsaquo; <strong>Add OAuth client</strong>.</li>
+        <li>Client kind: <strong>Confidential</strong>. Allow the <strong>Client credentials</strong> grant{{if .ZendeskLoginRedirect}} and, for Sign in with Zendesk, <strong>Authorization code</strong> with redirect URL <code class="font-mono">{{.ZendeskLoginRedirect}}</code>{{end}}.</li>
+        <li>Allowed scopes: <strong>read</strong> and <strong>write</strong>. Write is only used to assign tickets and add internal notes from the Slack Acknowledge button.</li>
+        <li>Save, then copy the identifier and the secret (Zendesk shows the secret once).</li>
+      </ol>
+    </details>
+    <div>
+      <label for="zendesk_oauth_scope" class="block text-sm font-medium text-gray-700 mb-1">Scope <span class="font-normal text-gray-400">(optional)</span></label>
+      <input type="text" name="zendesk_oauth_scope" id="zendesk_oauth_scope" value="{{index .Configs "zendesk_oauth_scope"}}" placeholder="read write" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-mono focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none">
+    </div>
+  </div>
+
+  <div data-zd-mode="api_token" class="space-y-4 {{if ne $mode "api_token"}}hidden{{end}}">
+    <div class="flex gap-3 p-3 rounded-lg bg-amber-50 text-amber-800 text-xs">
+      <svg class="w-4 h-4 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z"/></svg>
+      <span>Zendesk no longer lets existing accounts create API tokens (since October 27, 2026) and permanently deactivates all of them on April 30, 2027. Tokens unused for 30 days are deactivated early. Use this only to keep an existing token running while you set up OAuth.</span>
+    </div>
+    <div>
+      <label for="zendesk_email" class="block text-sm font-medium text-gray-700 mb-1">Agent email</label>
+      <input type="email" name="zendesk_email" id="zendesk_email" value="{{index .Configs "zendesk_email"}}" placeholder="admin@yourcompany.com" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none">
+    </div>
+    <div>
+      <label for="zendesk_api_key" class="block text-sm font-medium text-gray-700 mb-1">API token</label>
+      <input type="password" name="zendesk_api_key" id="zendesk_api_key" value="" placeholder="{{if index .Configs "zendesk_api_key"}}Value is set (leave blank to keep){{else}}Enter API token{{end}}" autocomplete="off" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-mono focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none">
+    </div>
+  </div>
+</div>
+<script nonce="{{.CSPNonce}}">
+(function () {
+  document.querySelectorAll('[data-zd-auth]').forEach(function (root) {
+    function sync() {
+      var checked = root.querySelector('input[name="zendesk_auth_mode"]:checked');
+      var mode = checked ? checked.value : 'oauth';
+      root.querySelectorAll('[data-zd-mode]').forEach(function (el) {
+        el.classList.toggle('hidden', el.getAttribute('data-zd-mode') !== mode);
+      });
+    }
+    root.querySelectorAll('input[name="zendesk_auth_mode"]').forEach(function (r) { r.addEventListener('change', sync); });
+    sync();
+  });
+})();
+</script>
+{{end}}

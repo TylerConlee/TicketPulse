@@ -91,28 +91,13 @@
         <!-- Step 2: Zendesk -->
         <div class="px-8 py-6 border-b border-gray-100">
           <h2 class="text-lg font-semibold text-gray-900">Connect Zendesk</h2>
-          <p class="text-sm text-gray-500 mt-1">Enter your Zendesk API credentials to enable ticket monitoring.</p>
+          <p class="text-sm text-gray-500 mt-1">Connect TicketPulse to your Zendesk account with an OAuth client.</p>
         </div>
         <div class="p-8">
           <form id="zendesk-form" method="POST" action="/setup" class="space-y-5">
             {{.CSRFField}}
             <input type="hidden" name="step" value="zendesk">
-            <div>
-              <label for="zendesk_subdomain" class="block text-sm font-medium text-gray-700 mb-1">Subdomain</label>
-              <div class="flex items-center">
-                <input type="text" name="zendesk_subdomain" id="zendesk_subdomain" value="{{index .Configs "zendesk_subdomain"}}" placeholder="yourcompany" required class="flex-1 rounded-l-lg border border-gray-300 px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none">
-                <span class="inline-flex items-center px-3 py-2 border border-l-0 border-gray-300 rounded-r-lg bg-gray-50 text-sm text-gray-500">.zendesk.com</span>
-              </div>
-            </div>
-            <div>
-              <label for="zendesk_email" class="block text-sm font-medium text-gray-700 mb-1">Admin Email</label>
-              <input type="email" name="zendesk_email" id="zendesk_email" value="{{index .Configs "zendesk_email"}}" placeholder="admin@yourcompany.com" required class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none">
-            </div>
-            <div>
-              <label for="zendesk_api_key" class="block text-sm font-medium text-gray-700 mb-1">API Token</label>
-              <input type="password" name="zendesk_api_key" id="zendesk_api_key" value="" placeholder="{{if index .Configs "zendesk_api_key"}}Value is set (leave blank to keep){{else}}Enter API token{{end}}" {{if not (index .Configs "zendesk_api_key")}}required{{end}} autocomplete="off" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-mono focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none">
-              <p class="mt-1 text-xs text-gray-500">Found in Zendesk Admin > Apps and integrations > Zendesk API.</p>
-            </div>
+            {{template "zendesk_auth_fields" .}}
             <div>
               <button type="button" id="testZendeskBtn" class="inline-flex items-center gap-2 px-4 py-2 border border-gray-300 text-sm font-medium rounded-lg text-gray-700 bg-white hover:bg-gray-50 transition-colors">
                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
@@ -178,8 +163,11 @@
             <h3 class="text-sm font-semibold text-gray-800 mb-3">Zendesk</h3>
             <div class="bg-gray-50 rounded-lg p-4 space-y-2 text-sm">
               <div class="flex justify-between"><span class="text-gray-500">Subdomain</span><span class="font-medium text-gray-900">{{index .Configs "zendesk_subdomain"}}.zendesk.com</span></div>
-              <div class="flex justify-between"><span class="text-gray-500">Email</span><span class="font-medium text-gray-900">{{index .Configs "zendesk_email"}}</span></div>
-              <div class="flex justify-between"><span class="text-gray-500">API Token</span><span class="font-mono text-gray-400">********</span></div>
+              {{if eq (index .Configs "zendesk_auth_mode") "api_token"}}
+              <div class="flex justify-between"><span class="text-gray-500">Authentication</span><span class="font-medium text-amber-700">Legacy API token ({{index .Configs "zendesk_email"}})</span></div>
+              {{else}}
+              <div class="flex justify-between"><span class="text-gray-500">Authentication</span><span class="font-medium text-gray-900">OAuth client <span class="font-mono">{{index .Configs "zendesk_oauth_client_id"}}</span></span></div>
+              {{end}}
             </div>
           </div>
           <div>

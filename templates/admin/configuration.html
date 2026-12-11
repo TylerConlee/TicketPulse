@@ -100,18 +100,11 @@
       <div class="px-6 py-4 border-b border-gray-100">
         <h3 class="text-sm font-semibold text-gray-900">Zendesk Configuration</h3>
       </div>
-      <div class="p-6 space-y-4">
-        <div>
-          <label for="zendesk_api_key" class="block text-sm font-medium text-gray-700 mb-1">API Key</label>
-          <input type="password" name="zendesk_api_key" id="zendesk_api_key" value="" placeholder="{{if .Configs.zendesk_api_key}}Value is set (leave blank to keep){{else}}Enter API key{{end}}" autocomplete="off" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-mono focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none">
-        </div>
-        <div>
-          <label for="zendesk_subdomain" class="block text-sm font-medium text-gray-700 mb-1">Subdomain</label>
-          <input type="text" name="zendesk_subdomain" id="zendesk_subdomain" value="{{.Configs.zendesk_subdomain}}" placeholder="yourcompany" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none">
-        </div>
-        <div>
-          <label for="zendesk_email" class="block text-sm font-medium text-gray-700 mb-1">Admin Email</label>
-          <input type="email" name="zendesk_email" id="zendesk_email" value="{{.Configs.zendesk_email}}" placeholder="admin@yourcompany.com" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none">
+      <div class="p-6" id="zendesk-config">
+        {{template "zendesk_auth_fields" .}}
+        <div class="mt-4">
+          <button type="button" id="testZendeskBtn" class="inline-flex items-center gap-2 px-4 py-2 border border-gray-300 text-sm font-medium rounded-lg text-gray-700 bg-white hover:bg-gray-50 transition-colors">Test connection</button>
+          <span id="zendesk-test-result" class="ml-3 text-sm"></span>
         </div>
       </div>
     </div>
@@ -122,6 +115,31 @@
   </div>
 </form>
 
+<script nonce="{{.CSPNonce}}">
+(function () {
+  var btn = document.getElementById('testZendeskBtn');
+  if (!btn) return;
+  btn.addEventListener('click', function () {
+    var result = document.getElementById('zendesk-test-result');
+    result.textContent = 'Testing...';
+    result.className = 'ml-3 text-sm text-gray-500';
+    var form = btn.closest('form');
+    var tokenInput = form.querySelector('input[name="gorilla.csrf.Token"]');
+    fetch('/setup/test-zendesk', {
+      method: 'POST',
+      headers: { 'X-CSRF-Token': tokenInput ? tokenInput.value : '' },
+      credentials: 'same-origin',
+      body: new FormData(form)
+    }).then(function (r) { return r.json(); }).then(function (data) {
+      result.textContent = data.success ? data.message : (data.error || 'Unknown error');
+      result.className = 'ml-3 text-sm font-medium ' + (data.success ? 'text-green-600' : 'text-red-600');
+    }).catch(function (err) {
+      result.textContent = 'Connection test failed: ' + err.message;
+      result.className = 'ml-3 text-sm font-medium text-red-600';
+    });
+  });
+})();
+</script>
 <script nonce="{{.CSPNonce}}">
 var slackChannels = [{{range $i, $ch := .SlackChannels}}{{if $i}},{{end}}{"id":"{{$ch.ID}}","name":"{{$ch.Name}}"}{{end}}];
 

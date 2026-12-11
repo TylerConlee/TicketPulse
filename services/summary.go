@@ -33,7 +33,7 @@ func (zc *ZendeskClient) SearchTicketsWithActiveSLA() ([]zendesk.Ticket, map[int
 	params.Set("query", query)
 	params.Set("include", "tickets(slas)")
 
-	endpoint := fmt.Sprintf("https://%s.zendesk.com/api/v2/search.json?%s", zc.Subdomain, params.Encode())
+	endpoint := zc.apiURL("/api/v2/search.json?" + params.Encode())
 	logging.Debug(logging.AreaZendesk, "SearchTicketsWithActiveSLA: query=%q endpoint=%s", query, endpoint)
 
 	page := 0
@@ -43,11 +43,10 @@ func (zc *ZendeskClient) SearchTicketsWithActiveSLA() ([]zendesk.Ticket, map[int
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to create request: %w", err)
 		}
-		req.SetBasicAuth(zc.Email+"/token", zc.APIToken)
 		req.Header.Set("Content-Type", "application/json")
 
 		logging.Debug(logging.AreaZendesk, "SearchTicketsWithActiveSLA: fetching page %d", page)
-		resp, err := zc.httpClient.Do(req)
+		resp, err := zc.do(req)
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to perform request: %w", err)
 		}
@@ -115,7 +114,7 @@ func (zc *ZendeskClient) SearchNewOrUpdatedTickets(since time.Time) ([]zendesk.T
 	params := url.Values{}
 	params.Set("query", query)
 
-	endpoint := fmt.Sprintf("https://%s.zendesk.com/api/v2/search.json?%s", zc.Subdomain, params.Encode())
+	endpoint := zc.apiURL("/api/v2/search.json?" + params.Encode())
 	logging.Debug(logging.AreaZendesk, "SearchNewOrUpdatedTickets: since=%s query=%q", since.Format(time.RFC3339), query)
 
 	page := 0
@@ -125,10 +124,9 @@ func (zc *ZendeskClient) SearchNewOrUpdatedTickets(since time.Time) ([]zendesk.T
 		if err != nil {
 			return nil, fmt.Errorf("failed to create request: %w", err)
 		}
-		req.SetBasicAuth(zc.Email+"/token", zc.APIToken)
 		req.Header.Set("Content-Type", "application/json")
 
-		resp, err := zc.httpClient.Do(req)
+		resp, err := zc.do(req)
 		if err != nil {
 			return nil, fmt.Errorf("failed to perform request: %w", err)
 		}
@@ -170,17 +168,16 @@ func (zc *ZendeskClient) GetTicketsAssignedToUser(userID int64, since time.Time)
 	params := url.Values{}
 	params.Set("query", query)
 
-	endpoint := fmt.Sprintf("https://%s.zendesk.com/api/v2/search.json?%s", zc.Subdomain, params.Encode())
+	endpoint := zc.apiURL("/api/v2/search.json?" + params.Encode())
 
 	for endpoint != "" {
 		req, err := http.NewRequestWithContext(context.Background(), "GET", endpoint, nil)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create request: %w", err)
 		}
-		req.SetBasicAuth(zc.Email+"/token", zc.APIToken)
 		req.Header.Set("Content-Type", "application/json")
 
-		resp, err := zc.httpClient.Do(req)
+		resp, err := zc.do(req)
 		if err != nil {
 			return nil, fmt.Errorf("failed to perform request: %w", err)
 		}
@@ -212,16 +209,15 @@ func (zc *ZendeskClient) GetUserByEmail(email string) (*zendesk.User, error) {
 	params := url.Values{}
 	params.Set("query", query)
 
-	endpoint := fmt.Sprintf("https://%s.zendesk.com/api/v2/search.json?%s", zc.Subdomain, params.Encode())
+	endpoint := zc.apiURL("/api/v2/search.json?" + params.Encode())
 
 	req, err := http.NewRequestWithContext(context.Background(), "GET", endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.SetBasicAuth(zc.Email+"/token", zc.APIToken)
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := zc.httpClient.Do(req)
+	resp, err := zc.do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -251,16 +247,15 @@ func (zc *ZendeskClient) GetCSATRatingsForUser(userID int64, since time.Time) ([
 	params := url.Values{}
 	params.Set("query", query)
 
-	endpoint := fmt.Sprintf("https://%s.zendesk.com/api/v2/search.json?%s", zc.Subdomain, params.Encode())
+	endpoint := zc.apiURL("/api/v2/search.json?" + params.Encode())
 
 	req, err := http.NewRequestWithContext(context.Background(), "GET", endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.SetBasicAuth(zc.Email+"/token", zc.APIToken)
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := zc.httpClient.Do(req)
+	resp, err := zc.do(req)
 	if err != nil {
 		return nil, err
 	}

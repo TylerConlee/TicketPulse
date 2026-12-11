@@ -79,6 +79,9 @@ func (h *AppHandler) getCommonData(r *http.Request, title string) (map[string]in
 		"AlertCount":    alertCount,
 		"CSPNonce":      middlewares.GetCSPNonce(r),
 	}
+	if user.Role == models.AdminRole {
+		data["ZendeskAuthNotice"] = h.zendeskAuthNotice()
+	}
 
 	return data, nil
 }

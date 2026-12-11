@@ -29,7 +29,10 @@ func (h *AppHandler) renderTemplate(w http.ResponseWriter, tmpl string, data int
 		return
 	}
 
-	t, err := template.New("").ParseFiles("templates/layout.html", tmpl)
+	t, err := template.New("").Funcs(funcMap).ParseFiles("templates/layout.html", tmpl)
+	if err == nil {
+		t, err = t.ParseGlob("templates/partials/*.html")
+	}
 	if err != nil {
 		log.Println("Error parsing template:", err)
 		http.Error(w, "Error parsing template", http.StatusInternalServerError)

@@ -1,0 +1,141 @@
+{{define "content"}}
+<div class="space-y-4" id="board" data-subdomain="{{.Subdomain}}">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div class="flex items-center gap-1 text-sm" role="tablist">
+      <button type="button" data-filter="all" class="board-filter px-3 py-1.5 rounded-lg bg-brand-50 text-brand-700 font-medium">All <span data-count="all" class="tabular-nums"></span></button>
+      <button type="button" data-filter="mine" class="board-filter px-3 py-1.5 rounded-lg text-gray-600 hover:bg-gray-50">Mine <span data-count="mine" class="tabular-nums"></span></button>
+      <button type="button" data-filter="unassigned" class="board-filter px-3 py-1.5 rounded-lg text-gray-600 hover:bg-gray-50">Unassigned <span data-count="unassigned" class="tabular-nums"></span></button>
+      <button type="button" data-filter="watched" class="board-filter px-3 py-1.5 rounded-lg text-gray-600 hover:bg-gray-50">Watched accounts <span data-count="watched" class="tabular-nums"></span></button>
+    </div>
+    <div class="flex items-center gap-3">
+      <input type="search" id="boardSearch" placeholder="Filter by subject, account, assignee" class="w-64 rounded-lg border border-gray-300 px-3 py-1.5 text-sm">
+      <span id="boardUpdated" class="text-xs text-gray-400 whitespace-nowrap"></span>
+    </div>
+  </div>
+
+  <div id="boardSummary" class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3"></div>
+  <div id="boardColumns" class="space-y-4"></div>
+  <div id="boardEmpty" class="hidden bg-white rounded-xl border border-gray-200 shadow-sm px-6 py-14 text-center text-sm text-gray-500"></div>
+</div>
+
+<script nonce="{{.CSPNonce}}">
+(function () {
+  var root = document.getElementById('board');
+  var subdomain = root.getAttribute('data-subdomain');
+  var state = { tickets: [], tiers: [], updatedAt: null, skew: 0, filter: 'all', q: '', poll: 'waiting' };
+
+  function esc(s) { var d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; }
+  function now() { return Date.now() + state.skew; }
+  function fmt(ms) {
+    var neg = ms < 0; ms = Math.abs(ms);
+    var m = Math.floor(ms / 60000), h = Math.floor(m / 60), d = Math.floor(h / 24);
+    var s = d >= 2 ? d + 'd' : h >= 1 ? h + 'h ' + (m % 60) + 'm' : m + 'm';
+    return neg ? s + ' overdue' : s + ' left';
+  }
+  function bucket(t) {
+    var left = (new Date(t.breach_at).getTime() - now()) / 1000;
+    if (left < 0) return { key: 'breached', label: 'Breached', color: '#B91C1C' };
+    for (var i = 0; i < state.tiers.length; i++) {
+      if (left <= state.tiers[i].seconds) return { key: 'tier' + i, label: state.tiers[i].label, color: state.tiers[i].color };
+    }
+    return { key: 'later', label: 'Later', color: '#9CA3AF' };
+  }
+  function visible(t) {
+    if (state.filter === 'mine' && !t.mine) return false;
+    if (state.filter === 'unassigned' && t.assignee_id) return false;
+    if (state.filter === 'watched' && !t.watched) return false;
+    if (state.q) {
+      var hay = (t.subject + ' ' + t.org_name + ' ' + t.assignee_name + ' #' + t.id).toLowerCase();
+      if (hay.indexOf(state.q) === -1) return false;
+    }
+    return true;
+  }
+
+  function render() {
+    var counts = { all: 0, mine: 0, unassigned: 0, watched: 0 };
+    state.tickets.forEach(function (t) {
+      counts.all++; if (t.mine) counts.mine++; if (!t.assignee_id) counts.unassigned++; if (t.watched) counts.watched++;
+    });
+    Object.keys(counts).forEach(function (k) { var el = root.querySelector('[data-count="' + k + '"]'); if (el) el.textContent = '(' + counts[k] + ')'; });
+
+    var order = [{ key: 'breached', label: 'Breached', color: '#B91C1C' }];
+    state.tiers.forEach(function (tier, i) { order.push({ key: 'tier' + i, label: tier.label, color: tier.color }); });
+    order.push({ key: 'later', label: 'Later', color: '#9CA3AF' });
+    var groups = {}; order.forEach(function (o) { groups[o.key] = []; });
+    state.tickets.filter(visible).forEach(function (t) { groups[bucket(t).key].push(t); });
+
+    var summary = document.getElementById('boardSummary');
+    summary.innerHTML = order.map(function (o) {
+      return '<div class="rounded-xl border border-gray-200 bg-white p-3"><p class="flex items-center gap-1.5 text-xs font-medium text-gray-500"><span class="w-2 h-2 rounded-full" style="background:' + o.color + '"></span>' + esc(o.label) + '</p><p class="mt-1 text-xl font-semibold tabular-nums">' + groups[o.key].length + '</p></div>';
+    }).join('');
+
+    var cols = document.getElementById('boardColumns');
+    var html = '', shown = 0;
+    order.forEach(function (o) {
+      var list = groups[o.key];
+      if (!list.length) return;
+      shown += list.length;
+      html += '<section class="bg-white rounded-xl border border-gray-200 shadow-sm"><header class="px-5 py-2.5 border-b border-gray-100 flex items-center gap-2"><span class="w-2.5 h-2.5 rounded-full" style="background:' + o.color + '"></span><h3 class="text-sm font-semibold text-gray-900">' + esc(o.label) + '</h3><span class="text-xs text-gray-400">' + list.length + '</span></header><ul class="divide-y divide-gray-100">';
+      list.forEach(function (t) {
+        var ms = new Date(t.breach_at).getTime() - now();
+        html += '<li class="px-5 py-2.5 grid grid-cols-12 gap-3 items-center text-sm">' +
+          '<a class="col-span-12 md:col-span-5 min-w-0 truncate text-gray-900 hover:text-brand-700" target="_blank" rel="noopener" href="https://' + esc(subdomain) + '.zendesk.com/agent/tickets/' + t.id + '"><span class="text-gray-400">#' + t.id + '</span> ' + esc(t.subject) + '</a>' +
+          '<span class="col-span-6 md:col-span-2 truncate text-gray-600">' + (t.org_id ? '<a class="hover:text-brand-700" href="/accounts/' + t.org_id + '">' + esc(t.org_name || ('Org ' + t.org_id)) + '</a>' + (t.watched ? ' <span class="text-amber-500">&#9733;</span>' : '') : '<span class="text-gray-300">No org</span>') + '</span>' +
+          '<span class="col-span-6 md:col-span-2 truncate ' + (t.assignee_id ? 'text-gray-600' : 'text-amber-700 font-medium') + '">' + (t.assignee_id ? esc(t.assignee_name || 'Agent ' + t.assignee_id) : 'Unassigned') + '</span>' +
+          '<span class="col-span-6 md:col-span-1 text-xs"><span class="px-1.5 py-0.5 rounded ' + (t.priority === 'urgent' || t.priority === 'high' ? 'bg-red-50 text-red-700' : 'bg-gray-100 text-gray-600') + '">' + esc(t.priority || 'normal') + '</span></span>' +
+          '<span class="col-span-6 md:col-span-2 text-right"><span class="block font-medium tabular-nums ' + (ms < 0 ? 'text-red-700' : 'text-gray-900') + '" data-breach="' + esc(t.breach_at) + '">' + fmt(ms) + '</span><span class="block text-xs text-gray-400">' + (t.metric === 'reply_time' ? 'reply' : 'resolution') + (t.other_metrics ? ' +' + t.other_metrics : '') + '</span></span>' +
+          '</li>';
+      });
+      html += '</ul></section>';
+    });
+    cols.innerHTML = html;
+
+    var empty = document.getElementById('boardEmpty');
+    if (!shown) {
+      empty.textContent = state.updatedAt ? (state.tickets.length ? 'No tickets match this filter.' : 'No open tickets have an active SLA target right now.') : 'Waiting for the first Zendesk poll. The board fills in within a few minutes of startup.';
+      empty.classList.remove('hidden');
+    } else {
+      empty.classList.add('hidden');
+    }
+    updateStamp();
+  }
+
+  function updateStamp() {
+    var el = document.getElementById('boardUpdated');
+    if (!state.updatedAt) { el.textContent = ''; return; }
+    var mins = Math.round((now() - new Date(state.updatedAt).getTime()) / 60000);
+    el.textContent = (state.poll === 'error' ? 'Last poll failed. ' : '') + 'Updated ' + (mins <= 0 ? 'just now' : mins + 'm ago') + ' · live';
+    el.className = 'text-xs whitespace-nowrap ' + (state.poll === 'error' ? 'text-red-600' : 'text-gray-400');
+  }
+
+  function load() {
+    fetch('/board/data', { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (d) {
+      state.tickets = d.tickets || [];
+      state.tiers = d.tiers || [];
+      state.poll = d.poll;
+      state.updatedAt = d.updated_at && d.updated_at.indexOf('0001-') !== 0 ? d.updated_at : null;
+      state.skew = new Date(d.server_now).getTime() - Date.now();
+      render();
+    });
+  }
+
+  root.querySelectorAll('.board-filter').forEach(function (b) {
+    b.addEventListener('click', function () {
+      state.filter = b.getAttribute('data-filter');
+      root.querySelectorAll('.board-filter').forEach(function (x) {
+        var on = x === b;
+        x.className = 'board-filter px-3 py-1.5 rounded-lg ' + (on ? 'bg-brand-50 text-brand-700 font-medium' : 'text-gray-600 hover:bg-gray-50');
+      });
+      render();
+    });
+  });
+  var search = document.getElementById('boardSearch');
+  search.addEventListener('input', function () { state.q = search.value.trim().toLowerCase(); render(); });
+
+  document.addEventListener('tp:board-update', load); // pushed after every Zendesk poll
+  setInterval(render, 30000);                          // countdowns and bucket moves
+  setInterval(load, 120000);                           // safety net if the event stream drops
+  load();
+})();
+</script>
+{{end}}

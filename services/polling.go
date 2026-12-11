@@ -132,6 +132,10 @@ func (ps *PollingService) PollOnce(ctx context.Context) (result PollingResult) {
 	}
 
 	recordSLABreaches(ctx, ps.db, slaData, ps.clock.Now())
+	Board.Set(BuildBoard(ctx, ps.db, zendeskClient, slaTickets, slaData, ps.clock.Now()))
+	if ps.sseServer != nil {
+		ps.sseServer.NotifyAll(`{"event":"board-update"}`)
+	}
 
 	result.SLATicketsCount = len(slaTickets)
 	result.UpdatedTicketsCount = len(newUpdatedTickets)

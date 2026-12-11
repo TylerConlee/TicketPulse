@@ -52,6 +52,7 @@ type TagAlert struct {
 	SlackChannelID   string
 	SlackChannelName string
 	AlertType        string
+	Conditions       string // JSON-encoded rule conditions; "" = tag only
 	User             User
 }
 
@@ -231,14 +232,25 @@ func GetUserCount(db db.Database) (int, error) {
 
 // CreateTagAlert adds a new tag alert configuration for a user
 func CreateTagAlert(db db.Database, userID int, tag, slackChannelID, slackChannelName, alertType string) error {
-	_, err := db.Exec(`INSERT INTO user_tag_alerts (user_id, tag, slack_channel_id, slack_channel_name, alert_type) VALUES (?, ?, ?, ?, ?)`,
-		userID, tag, slackChannelID, slackChannelName, alertType)
+	return CreateTagAlertWithConditions(db, userID, tag, slackChannelID, slackChannelName, alertType, "")
+}
+
+// CreateTagAlertWithConditions adds an alert rule with optional JSON conditions.
+func CreateTagAlertWithConditions(db db.Database, userID int, tag, slackChannelID, slackChannelName, alertType, conditions string) error {
+	_, err := db.Exec(`INSERT INTO user_tag_alerts (user_id, tag, slack_channel_id, slack_channel_name, alert_type, conditions) VALUES (?, ?, ?, ?, ?, ?)`,
+		userID, tag, slackChannelID, slackChannelName, alertType, conditions)
+	return err
+}
+
+// UpdateTagAlertConditions replaces a rule's conditions.
+func UpdateTagAlertConditions(db db.Database, alertID int, conditions string) error {
+	_, err := db.Exec(`UPDATE user_tag_alerts SET conditions = ? WHERE id = ?`, conditions, alertID)
 	return err
 }
 
 // GetTagAlertsByUser retrieves all tag alerts for a specific user
 func GetTagAlertsByUser(db db.Database, userID int) ([]TagAlert, error) {
-	rows, err := db.Query(`SELECT id, user_id, tag, slack_channel_id, slack_channel_name, alert_type FROM user_tag_alerts WHERE user_id = ?`, userID)
+	rows, err := db.Query(`SELECT id, user_id, tag, slack_channel_id, slack_channel_name, alert_type, conditions FROM user_tag_alerts WHERE user_id = ?`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +259,7 @@ func GetTagAlertsByUser(db db.Database, userID int) ([]TagAlert, error) {
 	var alerts []TagAlert
 	for rows.Next() {
 		var alert TagAlert
-		err = rows.Scan(&alert.ID, &alert.UserID, &alert.Tag, &alert.SlackChannelID, &alert.SlackChannelName, &alert.AlertType)
+		err = rows.Scan(&alert.ID, &alert.UserID, &alert.Tag, &alert.SlackChannelID, &alert.SlackChannelName, &alert.AlertType, &alert.Conditions)
 		if err != nil {
 			return nil, err
 		}
@@ -259,8 +271,8 @@ func GetTagAlertsByUser(db db.Database, userID int) ([]TagAlert, error) {
 // GetTagAlertByID retrieves a single tag alert by its ID.
 func GetTagAlertByID(db db.Database, alertID int) (TagAlert, error) {
 	var alert TagAlert
-	err := db.QueryRow(`SELECT id, user_id, tag, slack_channel_id, slack_channel_name, alert_type FROM user_tag_alerts WHERE id = ?`, alertID).
-		Scan(&alert.ID, &alert.UserID, &alert.Tag, &alert.SlackChannelID, &alert.SlackChannelName, &alert.AlertType)
+	err := db.QueryRow(`SELECT id, user_id, tag, slack_channel_id, slack_channel_name, alert_type, conditions FROM user_tag_alerts WHERE id = ?`, alertID).
+		Scan(&alert.ID, &alert.UserID, &alert.Tag, &alert.SlackChannelID, &alert.SlackChannelName, &alert.AlertType, &alert.Conditions)
 	return alert, err
 }
 
@@ -277,7 +289,7 @@ func ValidRole(r Role) bool {
 func GetAllTagAlerts(db db.Database) ([]TagAlert, error) {
 	rows, err := db.Query(`
 		SELECT 
-			uta.id, uta.tag, uta.slack_channel_id, uta.slack_channel_name, uta.alert_type, 
+			uta.id, uta.tag, uta.slack_channel_id, uta.slack_channel_name, uta.alert_type, uta.conditions,
 			u.id, u.name, u.email 
 		FROM 
 			user_tag_alerts uta 
@@ -293,7 +305,7 @@ func GetAllTagAlerts(db db.Database) ([]TagAlert, error) {
 	for rows.Next() {
 		var alert TagAlert
 		var user User
-		err = rows.Scan(&alert.ID, &alert.Tag, &alert.SlackChannelID, &alert.SlackChannelName, &alert.AlertType, &user.ID, &user.Name, &user.Email)
+		err = rows.Scan(&alert.ID, &alert.Tag, &alert.SlackChannelID, &alert.SlackChannelName, &alert.AlertType, &alert.Conditions, &user.ID, &user.Name, &user.Email)
 		if err != nil {
 			return nil, err
 		}
@@ -307,7 +319,7 @@ func GetAllTagAlerts(db db.Database) ([]TagAlert, error) {
 func GetAllTagAlertsPaginated(db db.Database, limit, offset int) ([]TagAlert, error) {
 	rows, err := db.Query(`
 		SELECT 
-			uta.id, uta.tag, uta.slack_channel_id, uta.slack_channel_name, uta.alert_type, 
+			uta.id, uta.tag, uta.slack_channel_id, uta.slack_channel_name, uta.alert_type, uta.conditions,
 			u.id, u.name, u.email 
 		FROM 
 			user_tag_alerts uta 
@@ -325,7 +337,7 @@ func GetAllTagAlertsPaginated(db db.Database, limit, offset int) ([]TagAlert, er
 	for rows.Next() {
 		var alert TagAlert
 		var user User
-		err = rows.Scan(&alert.ID, &alert.Tag, &alert.SlackChannelID, &alert.SlackChannelName, &alert.AlertType, &user.ID, &user.Name, &user.Email)
+		err = rows.Scan(&alert.ID, &alert.Tag, &alert.SlackChannelID, &alert.SlackChannelName, &alert.AlertType, &alert.Conditions, &user.ID, &user.Name, &user.Email)
 		if err != nil {
 			return nil, err
 		}

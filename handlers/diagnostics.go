@@ -184,3 +184,7 @@ func init() {
 	}
 	funcMap["neg"] = func(n int) int { return -n }
 }
+
+func init() {
+	funcMap["ruleSummary"] = func(raw string) string { return services.ParseRuleConditions(raw).Summary() }
+}

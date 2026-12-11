@@ -443,10 +443,15 @@ func (app *App) setupProtectedRoutes(r *mux.Router, appHandler *handlers.AppHand
 	protected.HandleFunc("/alerts/tags", func(w http.ResponseWriter, r *http.Request) {
 		appHandler.AlertsTagsJSONHandler(w, r)
 	}).Methods("GET")
+	protected.HandleFunc("/alerts/options", appHandler.AlertOptionsHandler).Methods("GET")
+	protected.HandleFunc("/alerts/orgs", appHandler.AlertOrgSearchHandler).Methods("GET")
+	protected.HandleFunc("/alerts/preview", appHandler.AlertPreviewHandler).Methods("POST")
 	protected.HandleFunc("/alerts/history", func(w http.ResponseWriter, r *http.Request) {
 		appHandler.AlertsHistoryHandler(w, r)
 	}).Methods("GET")
 
+	protected.HandleFunc("/board", appHandler.BoardPageHandler).Methods("GET")
+	protected.HandleFunc("/board/data", appHandler.BoardDataHandler).Methods("GET")
 	protected.HandleFunc("/accounts", func(w http.ResponseWriter, r *http.Request) {
 		appHandler.AccountsHandler(w, r, app.CSService)
 	}).Methods("GET")

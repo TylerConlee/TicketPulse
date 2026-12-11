@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/TylerConlee/TicketPulse/db"
@@ -43,6 +46,7 @@ type ZendeskClient struct {
 	auth            ZendeskAuthenticator
 	authInTransport bool
 
+	cacheMu           sync.Mutex
 	requesterCache    map[int64]*User
 	organizationCache map[int64]*Organization
 }
@@ -73,9 +77,10 @@ type SatisfactionRating struct {
 
 // User represents a Zendesk user.
 type User struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
-	Role string `json:"role"`
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+	Role  string `json:"role"`
+	Email string `json:"email"`
 }
 
 // Organization represents a Zendesk organization.
@@ -280,17 +285,35 @@ func buildTagIndex(userAlerts []models.TagAlert) map[string][]models.TagAlert {
 }
 
 func matchAlertsForTicket(ticket zendesk.Ticket, tagIndex map[string][]models.TagAlert) []models.TagAlert {
-	var matched []models.TagAlert
+	var candidates []models.TagAlert
+	seenTag := map[string]bool{}
 	for _, ticketTag := range ticket.Tags {
+		if seenTag[ticketTag] {
+			continue
+		}
+		seenTag[ticketTag] = true
 		if alerts, exists := tagIndex[ticketTag]; exists {
-			matched = append(matched, alerts...)
+			candidates = append(candidates, alerts...)
 		}
 	}
+	candidates = append(candidates, tagIndex[AnyTag]...)
+
+	var matched []models.TagAlert
+	for _, alert := range candidates {
+		conds := ParseRuleConditions(alert.Conditions)
+		if alert.Tag == AnyTag && conds.IsEmpty() {
+			continue // never fire on every ticket
+		}
+		if !conds.Matches(ticket) {
+			logging.Debug(logging.AreaTags, "Ticket #%d: rule %d (%s) conditions not met: %s", ticket.ID, alert.ID, alert.Tag, conds.Summary())
+			continue
+		}
+		matched = append(matched, alert)
+	}
 	if len(matched) == 0 {
-		logging.Debug(logging.AreaTags, "Ticket #%d: no tag matches (ticket tags: %v)", ticket.ID, ticket.Tags)
+		logging.Debug(logging.AreaTags, "Ticket #%d: no rule matches (ticket tags: %v)", ticket.ID, ticket.Tags)
 	} else {
-		logging.Debug(logging.AreaTags, "Ticket #%d: matched %d alert configs via tags %v",
-			ticket.ID, len(matched), ticket.Tags)
+		logging.Debug(logging.AreaTags, "Ticket #%d: matched %d rules via tags %v", ticket.ID, len(matched), ticket.Tags)
 	}
 	return matched
 }
@@ -568,7 +591,10 @@ func logAlert(alert models.TagAlert, ticket zendesk.Ticket, alertType string) {
 // Results are cached for the lifetime of the ZendeskClient to avoid redundant API calls
 // within a single polling cycle.
 func (zc *ZendeskClient) GetRequesterByID(userID int64) (*User, error) {
-	if cached, ok := zc.requesterCache[userID]; ok {
+	zc.cacheMu.Lock()
+	cached, ok := zc.requesterCache[userID]
+	zc.cacheMu.Unlock()
+	if ok {
 		return cached, nil
 	}
 
@@ -597,15 +623,23 @@ func (zc *ZendeskClient) GetRequesterByID(userID int64) (*User, error) {
 		return nil, err
 	}
 
+	zc.cacheMu.Lock()
+	if zc.requesterCache == nil {
+		zc.requesterCache = make(map[int64]*User)
+	}
 	zc.requesterCache[userID] = &result.User
+	zc.cacheMu.Unlock()
 	return &result.User, nil
 }
 
 // GetOrganizationByID retrieves an organization from Zendesk based on its ID.
 // Results are cached for the lifetime of the ZendeskClient.
 func (zc *ZendeskClient) GetOrganizationByID(organizationID int64) (*Organization, error) {
-	if cached, ok := zc.organizationCache[organizationID]; ok {
-		return cached, nil
+	zc.cacheMu.Lock()
+	cachedOrg, ok := zc.organizationCache[organizationID]
+	zc.cacheMu.Unlock()
+	if ok {
+		return cachedOrg, nil
 	}
 
 	endpoint := zc.apiURL(fmt.Sprintf("/api/v2/organizations/%d.json", organizationID))
@@ -633,7 +667,12 @@ func (zc *ZendeskClient) GetOrganizationByID(organizationID int64) (*Organizatio
 		return nil, err
 	}
 
+	zc.cacheMu.Lock()
+	if zc.organizationCache == nil {
+		zc.organizationCache = make(map[int64]*Organization)
+	}
 	zc.organizationCache[organizationID] = &result.Organization
+	zc.cacheMu.Unlock()
 	return &result.Organization, nil
 }
 
@@ -769,4 +808,56 @@ func (zc *ZendeskClient) AddInternalNote(ticketID int64, body string) error {
 	}
 	logging.Debug(logging.AreaZendesk, "AddInternalNote: added note to ticket=%d", ticketID)
 	return nil
+}
+
+// ShowManyUsers fetches up to 100 users per request.
+func (zc *ZendeskClient) ShowManyUsers(ctx context.Context, ids []int64) map[int64]*User {
+	out := map[int64]*User{}
+	for start := 0; start < len(ids); start += 100 {
+		end := start + 100
+		if end > len(ids) {
+			end = len(ids)
+		}
+		var res struct {
+			Users []User `json:"users"`
+		}
+		if err := zc.getJSON(ctx, zc.apiURL("/api/v2/users/show_many.json?ids="+joinIDs(ids[start:end])), &res); err != nil {
+			logging.Debug(logging.AreaZendesk, "ShowManyUsers failed: %v", err)
+			continue
+		}
+		for i := range res.Users {
+			out[res.Users[i].ID] = &res.Users[i]
+		}
+	}
+	return out
+}
+
+// ShowManyOrganizations fetches up to 100 organizations per request.
+func (zc *ZendeskClient) ShowManyOrganizations(ctx context.Context, ids []int64) map[int64]*Organization {
+	out := map[int64]*Organization{}
+	for start := 0; start < len(ids); start += 100 {
+		end := start + 100
+		if end > len(ids) {
+			end = len(ids)
+		}
+		var res struct {
+			Organizations []Organization `json:"organizations"`
+		}
+		if err := zc.getJSON(ctx, zc.apiURL("/api/v2/organizations/show_many.json?ids="+joinIDs(ids[start:end])), &res); err != nil {
+			logging.Debug(logging.AreaZendesk, "ShowManyOrganizations failed: %v", err)
+			continue
+		}
+		for i := range res.Organizations {
+			out[res.Organizations[i].ID] = &res.Organizations[i]
+		}
+	}
+	return out
+}
+
+func joinIDs(ids []int64) string {
+	parts := make([]string, len(ids))
+	for i, id := range ids {
+		parts[i] = strconv.FormatInt(id, 10)
+	}
+	return strings.Join(parts, ",")
 }

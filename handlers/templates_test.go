@@ -161,3 +161,25 @@ func TestTemplates_CSSettings(t *testing.T) {
 	require.Contains(t, out, "Organization field mapping")
 	require.Contains(t, out, `value="legacy_field" selected`, "a mapped field missing from Zendesk stays visible")
 }
+
+func TestTemplates_BoardAndAlerts(t *testing.T) {
+	chdirRepoRoot(t)
+	d := baseData("Live SLA Board")
+	d["Subdomain"] = "acme"
+	require.Contains(t, renderPage(t, "templates/board.html", d), "boardColumns")
+
+	tpl, err := template.New("").Funcs(funcMap).ParseFiles("templates/layout.html", "templates/alerts/index.html")
+	require.NoError(t, err)
+	a := baseData("Alerts")
+	a["ChannelGroups"] = groupAlertsByChannel([]models.TagAlert{
+		{ID: 1, Tag: "*", AlertType: "new_ticket", SlackChannelID: "C1", SlackChannelName: "cs",
+			Conditions: services.RuleConditions{Priorities: []string{"urgent"}}.JSON()},
+	})
+	a["SlackChannels"] = buildChannelList(nil)
+	a["AlertCount"] = 1
+	var buf bytes.Buffer
+	require.NoError(t, tpl.ExecuteTemplate(&buf, "layout.html", a))
+	require.Contains(t, buf.String(), "Any tag")
+	require.Contains(t, buf.String(), "Priority: urgent")
+	require.Contains(t, buf.String(), "Preview on last 7 days")
+}

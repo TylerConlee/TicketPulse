@@ -48,7 +48,7 @@ func (h *AppHandler) AlertsPageHandler(w http.ResponseWriter, r *http.Request, s
 	data["TagAlerts"] = tagAlerts
 	data["AlertCount"] = len(tagAlerts)
 
-	t := template.Must(template.ParseFiles("templates/layout.html", "templates/alerts/index.html"))
+	t := template.Must(template.New("").Funcs(funcMap).ParseFiles("templates/layout.html", "templates/alerts/index.html"))
 	if err := t.ExecuteTemplate(w, "layout.html", data); err != nil {
 		log.Printf("Error rendering alerts template: %v", err)
 		http.Error(w, "Unable to render template", http.StatusInternalServerError)
@@ -69,19 +69,24 @@ func (h *AppHandler) AlertsAddHandler(w http.ResponseWriter, r *http.Request, sl
 		return
 	}
 
-	tag := strings.TrimSpace(r.FormValue("tag"))
+	tag := ruleTagFromForm(r)
 	slackChannelID := r.FormValue("slack_channel")
 	alertTypes := r.Form["alert_type"]
+	conds := conditionsFromForm(r)
 
 	if tag == "" || slackChannelID == "" || len(alertTypes) == 0 {
 		http.Error(w, "Tag, channel, and at least one alert type are required", http.StatusBadRequest)
+		return
+	}
+	if tag == services.AnyTag && conds.IsEmpty() {
+		http.Error(w, "Rules without a tag need at least one condition (organization, priority, group, status or field)", http.StatusBadRequest)
 		return
 	}
 
 	channelName := resolveChannelName(slackService, slackChannelID)
 
 	for _, alertType := range alertTypes {
-		if err := models.CreateTagAlert(h.DB, userID, tag, slackChannelID, channelName, alertType); err != nil {
+		if err := models.CreateTagAlertWithConditions(h.DB, userID, tag, slackChannelID, channelName, alertType, conds.JSON()); err != nil {
 			log.Printf("Error creating tag alert: %v", err)
 			http.Error(w, "Unable to add tag alert", http.StatusInternalServerError)
 			return

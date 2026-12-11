@@ -27,10 +27,10 @@ type PollingService struct {
 
 // PollingResult represents the result of a single polling iteration.
 type PollingResult struct {
-	SLATicketsCount      int
-	UpdatedTicketsCount  int
+	SLATicketsCount       int
+	UpdatedTicketsCount   int
 	ProcessedTicketsCount int
-	Error                error
+	Error                 error
 }
 
 // NewPollingService creates a new PollingService.
@@ -66,8 +66,14 @@ func NewPollingStateWithClock(clock Clock) *PollingState {
 
 // PollOnce performs a single polling iteration.
 // This is the testable core of the polling logic.
-func (ps *PollingService) PollOnce(ctx context.Context) PollingResult {
-	result := PollingResult{}
+func (ps *PollingService) PollOnce(ctx context.Context) (result PollingResult) {
+	started := time.Now()
+	defer func() {
+		Health.RecordPoll(started, result.ProcessedTicketsCount, result.Error)
+	}()
+	if ps.configCache != nil {
+		SetActiveSLAThresholds(LoadSLAThresholdConfig(ps.configCache.Get).Resolve())
+	}
 
 	var zendeskClient *ZendeskClient
 	var err error

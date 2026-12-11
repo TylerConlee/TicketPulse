@@ -462,6 +462,9 @@ func (app *App) setupAdminRoutes(protected *mux.Router, appHandler *handlers.App
 	admin.HandleFunc("/users/new", appHandler.NewUserHandler).Methods("GET", "POST")
 	admin.HandleFunc("/tags", appHandler.TagManagementHandler).Methods("GET")
 	admin.HandleFunc("/tag/delete/{id}", appHandler.DeleteTagAlertHandler).Methods("POST")
+	admin.HandleFunc("/diagnostics", func(w http.ResponseWriter, r *http.Request) {
+		appHandler.DiagnosticsHandler(w, r, app.SlackService)
+	}).Methods("GET")
 	admin.HandleFunc("/configuration", func(w http.ResponseWriter, r *http.Request) {
 		appHandler.ConfigurationHandler(w, r, app.SlackService)
 	}).Methods("GET", "POST")

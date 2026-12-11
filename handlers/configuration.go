@@ -1,8 +1,12 @@
 package handlers
 
 import (
+	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/TylerConlee/TicketPulse/models"
 	"github.com/TylerConlee/TicketPulse/services"
@@ -65,6 +69,9 @@ func (h *AppHandler) ConfigurationHandler(w http.ResponseWriter, r *http.Request
 	}
 	data["Configs"] = maskedConfigs
 	data["ZendeskLoginRedirect"] = zendeskLoginRedirectURL()
+	slaCfg := services.LoadSLAThresholdConfig(func(k string) (string, error) { return configs[k], nil })
+	data["SLATiers"] = services.FormatTierList(slaCfg.TierMinutes)
+	data["SLAMaxBreachAge"] = slaCfg.MaxBreachAgeHours
 	data["SlackChannels"] = buildChannelList(slackService)
 
 	h.renderTemplate(w, "templates/admin/configuration.html", data)
@@ -74,6 +81,9 @@ func (h *AppHandler) ConfigurationHandler(w http.ResponseWriter, r *http.Request
 // Sensitive values that match the placeholder are skipped (user didn't change them).
 func (h *AppHandler) saveConfigurationSettings(r *http.Request) error {
 	if err := h.saveZendeskForm(r); err != nil {
+		return err
+	}
+	if err := h.saveSLAThresholds(r); err != nil {
 		return err
 	}
 	configs := map[string]string{
@@ -110,4 +120,30 @@ func lastFormValue(r *http.Request, key string) string {
 		return ""
 	}
 	return vals[len(vals)-1]
+}
+
+// saveSLAThresholds validates and stores the SLA alert tiers.
+func (h *AppHandler) saveSLAThresholds(r *http.Request) error {
+	raw := strings.TrimSpace(r.FormValue("sla_tiers"))
+	if raw == "" {
+		return nil // field not on this form
+	}
+	tiers, err := services.ParseTierList(raw)
+	if err != nil {
+		return fmt.Errorf("SLA thresholds: %w", err)
+	}
+	maxAge, err := strconv.Atoi(strings.TrimSpace(r.FormValue("sla_max_breach_age")))
+	if err != nil {
+		maxAge = services.DefaultSLAThresholdConfig().MaxBreachAgeHours
+	}
+	cfg, err := services.SLAThresholdConfig{TierMinutes: tiers, MaxBreachAgeHours: maxAge}.Normalize()
+	if err != nil {
+		return fmt.Errorf("SLA thresholds: %w", err)
+	}
+	b, _ := json.Marshal(cfg)
+	if err := models.SetConfiguration(h.DB, services.CfgSLAThresholds, string(b)); err != nil {
+		return err
+	}
+	services.SetActiveSLAThresholds(cfg.Resolve())
+	return nil
 }

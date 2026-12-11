@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/http"
+	"os"
+	"strings"
 )
 
 type cspNonceKey struct{}
@@ -43,11 +45,20 @@ func SecurityHeadersMiddleware(next http.Handler) http.Handler {
 					"img-src 'self' data: https://singlecolorimage.com; "+
 					"connect-src 'self'; "+
 					"font-src 'self'; "+
-					"form-action 'self' https://accounts.google.com; "+
+					"form-action 'self' https://accounts.google.com https://*.zendesk.com"+formActionExtra()+"; "+
 					"frame-ancestors 'none'",
 				nonce))
 		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 
 		next.ServeHTTP(w, r)
 	})
+}
+
+// formActionExtra allows a custom Zendesk origin (ZENDESK_BASE_URL) as a form
+// target, since Sign in with Zendesk redirects the login form there.
+func formActionExtra() string {
+	if v := strings.TrimRight(os.Getenv("ZENDESK_BASE_URL"), "/"); strings.HasPrefix(v, "https://") || strings.HasPrefix(v, "http://") {
+		return " " + v
+	}
+	return ""
 }

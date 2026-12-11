@@ -287,6 +287,7 @@ func (a *ClientCredentialsAuth) Token(ctx context.Context) (*OAuthToken, error) 
 		return tok, nil
 	}
 	tok, err := a.requestToken(ctx)
+	Health.RecordToken(tok, err)
 	if err != nil {
 		return nil, err
 	}

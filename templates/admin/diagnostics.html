@@ -1,0 +1,165 @@
+{{define "content"}}
+<div class="space-y-6">
+  <!-- Connection health -->
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+    <div class="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-semibold text-gray-900">Zendesk polling</h3>
+        {{if eq .PollStatus "ok"}}<span class="px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-700">Healthy</span>
+        {{else if eq .PollStatus "waiting"}}<span class="px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-600">Waiting</span>
+        {{else if eq .PollStatus "stale"}}<span class="px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-700">Stale</span>
+        {{else}}<span class="px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-700">Failing</span>{{end}}
+      </div>
+      <dl class="mt-4 space-y-2 text-sm">
+        <div class="flex justify-between"><dt class="text-gray-500">Last poll</dt><dd class="text-gray-900">{{ago .Health.LastPollAt}}</dd></div>
+        <div class="flex justify-between"><dt class="text-gray-500">Last success</dt><dd class="text-gray-900">{{ago .Health.LastPollOK}}</dd></div>
+        <div class="flex justify-between"><dt class="text-gray-500">Duration</dt><dd class="text-gray-900">{{dur .Health.LastPollDuration}}</dd></div>
+        <div class="flex justify-between"><dt class="text-gray-500">Tickets processed</dt><dd class="text-gray-900">{{.Health.LastPollTickets}}</dd></div>
+      </dl>
+      {{if .Health.LastPollError}}<p class="mt-3 p-2 rounded bg-red-50 text-xs text-red-700 font-mono break-words">{{.Health.LastPollError}}</p>{{end}}
+    </div>
+
+    <div class="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-semibold text-gray-900">Zendesk authentication</h3>
+        {{if not .Zendesk.Configured}}<span class="px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-700">Not configured</span>
+        {{else if .Zendesk.Legacy}}<span class="px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-700">Legacy token</span>
+        {{else}}<span class="px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-700">OAuth</span>{{end}}
+      </div>
+      <dl class="mt-4 space-y-2 text-sm">
+        <div class="flex justify-between"><dt class="text-gray-500">Account</dt><dd class="text-gray-900">{{.Zendesk.Subdomain}}.zendesk.com</dd></div>
+        {{if .Zendesk.Legacy}}
+        <div class="flex justify-between"><dt class="text-gray-500">Token sunset</dt><dd class="text-amber-700 font-medium">{{.Zendesk.SunsetDays}} days</dd></div>
+        {{else}}
+        <div class="flex justify-between"><dt class="text-gray-500">Client</dt><dd class="text-gray-900 font-mono text-xs">{{.Zendesk.ClientID}}</dd></div>
+        <div class="flex justify-between"><dt class="text-gray-500">Token obtained</dt><dd class="text-gray-900">{{ago .Health.TokenObtainedAt}}</dd></div>
+        <div class="flex justify-between"><dt class="text-gray-500">Token expires</dt><dd class="text-gray-900">{{ago .Health.TokenExpiresAt}}</dd></div>
+        <div class="flex justify-between"><dt class="text-gray-500">Scope</dt><dd class="text-gray-900 font-mono text-xs">{{if .Health.TokenScope}}{{.Health.TokenScope}}{{else}}{{.Zendesk.Scope}}{{end}}</dd></div>
+        {{end}}
+        <div class="flex justify-between"><dt class="text-gray-500">Sign in with Zendesk</dt><dd class="text-gray-900">{{if .Zendesk.LoginActive}}Available{{else}}Off{{end}}</dd></div>
+      </dl>
+      {{if .Health.TokenError}}<p class="mt-3 p-2 rounded bg-red-50 text-xs text-red-700 font-mono break-words">{{.Health.TokenError}} ({{ago .Health.TokenErrorAt}})</p>{{end}}
+    </div>
+
+    <div class="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-semibold text-gray-900">Slack &amp; SLA tiers</h3>
+        {{if .SlackReady}}<span class="px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-700">Slack connected</span>
+        {{else}}<span class="px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-700">Slack offline</span>{{end}}
+      </div>
+      <ul class="mt-4 space-y-1.5 text-sm">
+        {{range .SLAThresholds.Tiers}}
+        <li class="flex items-center gap-2"><span class="w-2.5 h-2.5 rounded-full" style="background-color: {{.Color}}"></span><span class="text-gray-700">{{.Label}}</span></li>
+        {{end}}
+        <li class="flex items-center gap-2"><span class="w-2.5 h-2.5 rounded-full bg-red-600"></span><span class="text-gray-700">Breached (alerts for up to {{dur .SLAThresholds.MaxBreachAge}})</span></li>
+      </ul>
+      <a href="/admin/configuration#sla-thresholds" class="mt-3 inline-block text-xs font-medium text-brand-600 hover:text-brand-700">Edit thresholds</a>
+    </div>
+  </div>
+
+  <!-- Volume + skip reasons -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <div class="bg-white rounded-xl border border-gray-200 shadow-sm">
+      <div class="px-5 py-3 border-b border-gray-100"><h3 class="text-sm font-semibold text-gray-900">Alerts sent, last 7 days</h3></div>
+      <div class="p-5">
+        {{if .AlertVolume}}
+        <ul class="space-y-2 text-sm">{{range .AlertVolume}}<li class="flex justify-between"><span class="text-gray-600">{{humanize .AlertType}}</span><span class="font-medium tabular-nums">{{.Count}}</span></li>{{end}}</ul>
+        {{else}}<p class="text-sm text-gray-500">No alerts sent in the last 7 days.</p>{{end}}
+      </div>
+    </div>
+    <div class="bg-white rounded-xl border border-gray-200 shadow-sm">
+      <div class="px-5 py-3 border-b border-gray-100"><h3 class="text-sm font-semibold text-gray-900">Why alerts were skipped, last 7 days</h3></div>
+      <div class="p-5">
+        {{if .ReasonCounts}}
+        <ul class="space-y-2 text-sm">
+          {{range .ReasonCounts}}
+          <li class="flex justify-between gap-4">
+            <a class="text-gray-700 hover:text-brand-700" href="/admin/diagnostics?reason={{.Reason}}#skipped">{{if .Description}}{{.Description}}{{else}}{{humanize .Reason}}{{end}}</a>
+            <span class="font-medium tabular-nums">{{.Count}}</span>
+          </li>
+          {{end}}
+        </ul>
+        {{else}}<p class="text-sm text-gray-500">Nothing skipped in the last 7 days.</p>{{end}}
+      </div>
+    </div>
+  </div>
+
+  <!-- Skipped alert explorer -->
+  <div id="skipped" class="bg-white rounded-xl border border-gray-200 shadow-sm">
+    <div class="px-5 py-3 border-b border-gray-100 flex flex-wrap items-center justify-between gap-3">
+      <h3 class="text-sm font-semibold text-gray-900">Skipped alerts <span class="font-normal text-gray-400">({{.SkippedTotal}})</span></h3>
+      <form method="GET" action="/admin/diagnostics" class="flex items-center gap-2">
+        <select name="reason" class="rounded-lg border border-gray-300 px-2 py-1.5 text-sm">
+          <option value="">All reasons</option>
+          {{range $k, $v := .SkipReasons}}<option value="{{$k}}" {{if eq $k $.Reason}}selected{{end}}>{{$v}}</option>{{end}}
+        </select>
+        <input type="text" name="ticket" value="{{if .TicketFilter}}{{.TicketFilter}}{{end}}" placeholder="Ticket #" class="w-28 rounded-lg border border-gray-300 px-2 py-1.5 text-sm">
+        <button class="px-3 py-1.5 rounded-lg bg-brand-600 text-white text-sm font-medium hover:bg-brand-700">Filter</button>
+      </form>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="min-w-full text-sm">
+        <thead class="bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wide">
+          <tr><th class="px-5 py-2">When (UTC)</th><th class="px-5 py-2">Ticket</th><th class="px-5 py-2">Rule</th><th class="px-5 py-2">Owner</th><th class="px-5 py-2">Reason</th></tr>
+        </thead>
+        <tbody class="divide-y divide-gray-100">
+          {{range .Skipped}}
+          <tr>
+            <td class="px-5 py-2 text-gray-500 whitespace-nowrap">{{.CreatedAt}}</td>
+            <td class="px-5 py-2"><a class="text-brand-600 hover:underline" target="_blank" rel="noopener" href="{{ticketURL $.Subdomain .TicketID}}">#{{.TicketID}}</a></td>
+            <td class="px-5 py-2 text-gray-700">{{.Tag}} &middot; {{humanize .AlertType}}{{if .Label}} <span class="text-gray-400">({{.Label}})</span>{{end}}</td>
+            <td class="px-5 py-2 text-gray-500">{{.UserEmail}}</td>
+            <td class="px-5 py-2 text-gray-700">{{if .Description}}{{.Description}}{{else}}{{humanize .SkipReason}}{{end}}</td>
+          </tr>
+          {{else}}
+          <tr><td colspan="5" class="px-5 py-6 text-center text-gray-500">No skipped alerts match.</td></tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{if or (gt .Page 1) .HasNext}}
+    <div class="px-5 py-3 border-t border-gray-100 flex justify-between text-sm">
+      {{if gt .Page 1}}<a class="text-brand-600" href="/admin/diagnostics?reason={{.Reason}}&ticket={{if .TicketFilter}}{{.TicketFilter}}{{end}}&page={{sub .Page 1}}#skipped">&larr; Newer</a>{{else}}<span></span>{{end}}
+      {{if .HasNext}}<a class="text-brand-600" href="/admin/diagnostics?reason={{.Reason}}&ticket={{if .TicketFilter}}{{.TicketFilter}}{{end}}&page={{add .Page 1}}#skipped">Older &rarr;</a>{{end}}
+    </div>
+    {{end}}
+  </div>
+
+  <!-- Acknowledgments -->
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+    <div class="bg-white rounded-xl border border-gray-200 shadow-sm lg:col-span-2">
+      <div class="px-5 py-3 border-b border-gray-100"><h3 class="text-sm font-semibold text-gray-900">Recent acknowledgments</h3></div>
+      <div class="overflow-x-auto">
+        <table class="min-w-full text-sm">
+          <thead class="bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase tracking-wide">
+            <tr><th class="px-5 py-2">When (UTC)</th><th class="px-5 py-2">Ticket</th><th class="px-5 py-2">Alert</th><th class="px-5 py-2">By</th><th class="px-5 py-2 text-right">Time to ack</th></tr>
+          </thead>
+          <tbody class="divide-y divide-gray-100">
+            {{range .Acks}}
+            <tr>
+              <td class="px-5 py-2 text-gray-500 whitespace-nowrap">{{.AcknowledgedAt}}</td>
+              <td class="px-5 py-2"><a class="text-brand-600 hover:underline" target="_blank" rel="noopener" href="{{ticketURL $.Subdomain .TicketID}}">#{{.TicketID}}</a></td>
+              <td class="px-5 py-2 text-gray-700">{{if .AlertType}}{{humanize .AlertType}}{{if .Tag}} &middot; {{.Tag}}{{end}}{{else}}<span class="text-gray-400">unknown</span>{{end}}</td>
+              <td class="px-5 py-2 text-gray-700">{{.SlackUserName}}</td>
+              <td class="px-5 py-2 text-right tabular-nums">{{secs .SecondsToAck}}</td>
+            </tr>
+            {{else}}
+            <tr><td colspan="5" class="px-5 py-6 text-center text-gray-500">No acknowledgments yet.</td></tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div class="bg-white rounded-xl border border-gray-200 shadow-sm">
+      <div class="px-5 py-3 border-b border-gray-100"><h3 class="text-sm font-semibold text-gray-900">Who's acknowledging, last 30 days</h3></div>
+      <div class="p-5">
+        {{if .AckLeaders}}
+        <ul class="space-y-2 text-sm">
+          {{range .AckLeaders}}<li class="flex justify-between"><span class="text-gray-700">{{.SlackUserName}}</span><span class="tabular-nums text-gray-900">{{.Count}} <span class="text-gray-400">&middot; avg {{secs .AvgSeconds}}</span></span></li>{{end}}
+        </ul>
+        {{else}}<p class="text-sm text-gray-500">No acknowledgments in the last 30 days.</p>{{end}}
+      </div>
+    </div>
+  </div>
+</div>
+{{end}}

@@ -484,9 +484,8 @@ func cacheSLAAlert(ctx context.Context, database db.Database, alert models.TagAl
 	}
 }
 
-// MaxBreachAge is the maximum age of a breached SLA before we stop alerting on it.
-// This prevents a flood of notifications when the app first starts or when
-// tickets have long-standing breaches. Set to 24 hours to cover a full business day.
+// MaxBreachAge is the default maximum age of a breached SLA before we stop alerting
+// on it. The effective value is configurable (see SLAThresholdConfig).
 const MaxBreachAge = 24 * time.Hour
 
 // SlaConditionMatches checks if the SLA condition matches the threshold for sending alerts.
@@ -518,32 +517,20 @@ func SlaConditionMatches(metric SLAPolicyMetric) (string, string, string, bool) 
 	timeRemaining := time.Until(metric.BreachAt)
 	logging.Debug(logging.AreaSLA, "SlaConditionMatches: metricType=%s timeRemaining=%s", metricType, timeRemaining.Round(time.Second))
 
+	thresholds := ActiveSLAThresholds()
 	if timeRemaining < 0 {
 		timeSinceBreach := -timeRemaining
-		if timeSinceBreach > MaxBreachAge {
+		if timeSinceBreach > thresholds.MaxBreachAge {
 			logging.Debug(logging.AreaSLA, "SlaConditionMatches: REJECTED - breached %s ago, exceeds MaxBreachAge=%s",
-				timeSinceBreach.Round(time.Second), MaxBreachAge)
+				timeSinceBreach.Round(time.Second), thresholds.MaxBreachAge)
 			return "", "", "", false
 		}
 		logging.Debug(logging.AreaSLA, "SlaConditionMatches: MATCHED - BREACHED %s ago (within MaxBreachAge)", timeSinceBreach.Round(time.Second))
 		return "BREACHED", "#FF0000", metricType, true
 	}
-	switch {
-	case timeRemaining <= 3*time.Hour && timeRemaining > 2*time.Hour:
-		logging.Debug(logging.AreaSLA, "SlaConditionMatches: MATCHED - less than 3 hours remaining (%s)", timeRemaining.Round(time.Second))
-		return "Less than 3 hours remaining", "#3498DB", metricType, true
-	case timeRemaining <= 2*time.Hour && timeRemaining > 1*time.Hour:
-		logging.Debug(logging.AreaSLA, "SlaConditionMatches: MATCHED - less than 2 hours remaining (%s)", timeRemaining.Round(time.Second))
-		return "Less than 2 hours remaining", "#F1C40F", metricType, true
-	case timeRemaining <= 1*time.Hour && timeRemaining > 30*time.Minute:
-		logging.Debug(logging.AreaSLA, "SlaConditionMatches: MATCHED - less than 1 hour remaining (%s)", timeRemaining.Round(time.Second))
-		return "Less than 1 hour remaining", "#FFA500", metricType, true
-	case timeRemaining <= 30*time.Minute && timeRemaining > 15*time.Minute:
-		logging.Debug(logging.AreaSLA, "SlaConditionMatches: MATCHED - less than 30 minutes remaining (%s)", timeRemaining.Round(time.Second))
-		return "Less than 30 minutes remaining", "#FF8C00", metricType, true
-	case timeRemaining <= 15*time.Minute:
-		logging.Debug(logging.AreaSLA, "SlaConditionMatches: MATCHED - less than 15 minutes remaining (%s)", timeRemaining.Round(time.Second))
-		return "Less than 15 minutes remaining", "#FF0000", metricType, true
+	if tier, ok := thresholds.Match(timeRemaining); ok {
+		logging.Debug(logging.AreaSLA, "SlaConditionMatches: MATCHED - %s (%s)", tier.Label, timeRemaining.Round(time.Second))
+		return tier.Label, tier.Color, metricType, true
 	}
 	logging.Debug(logging.AreaSLA, "SlaConditionMatches: REJECTED - %s remaining, outside all alert thresholds", timeRemaining.Round(time.Second))
 	return "", "", "", false

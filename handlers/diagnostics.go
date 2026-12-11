@@ -94,6 +94,13 @@ func humanAgo(t time.Time) string {
 	if d < 0 {
 		return "in " + humanDuration(-d)
 	}
+	if d >= 24*time.Hour {
+		days := int(d.Hours() / 24)
+		if days == 1 {
+			return "1 day ago"
+		}
+		return fmt.Sprintf("%d days ago", days)
+	}
 	return humanDuration(d) + " ago"
 }
 
@@ -107,6 +114,9 @@ func humanDuration(d time.Duration) string {
 	case d < time.Hour:
 		return fmt.Sprintf("%dm", int(d.Minutes()))
 	case d < 48*time.Hour:
+		if int(d.Minutes())%60 == 0 {
+			return fmt.Sprintf("%dh", int(d.Hours()))
+		}
 		return fmt.Sprintf("%dh %dm", int(d.Hours()), int(d.Minutes())%60)
 	default:
 		return fmt.Sprintf("%dd", int(d.Hours()/24))

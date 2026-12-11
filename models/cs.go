@@ -254,7 +254,7 @@ type HealthPoint struct {
 // GetHealthHistory returns daily scores since a date (oldest first).
 func GetHealthHistory(ctx context.Context, database db.Database, orgID int64, since time.Time) ([]HealthPoint, error) {
 	var rows []HealthPoint
-	err := database.Select(&rows, `SELECT snapshot_date, score, band FROM cs_health_snapshots
+	err := database.Select(&rows, `SELECT strftime('%Y-%m-%d', snapshot_date) AS snapshot_date, score, band FROM cs_health_snapshots
 		WHERE org_id = ? AND snapshot_date >= ? ORDER BY snapshot_date`, orgID, since.Format("2006-01-02"))
 	return rows, err
 }

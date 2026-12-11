@@ -18,7 +18,7 @@
       </div>
       <div class="text-right">
         <p class="text-4xl font-semibold tabular-nums {{if eq $a.Health.Band "healthy"}}text-green-700{{else if eq $a.Health.Band "watch"}}text-amber-700{{else}}text-red-700{{end}}">{{$a.Health.Score}}</p>
-        <p class="text-xs font-medium text-gray-500">{{template "health_pill" $a.Health}}</p>
+        <p class="text-xs font-semibold uppercase tracking-wide {{if eq $a.Health.Band "healthy"}}text-green-700{{else if eq $a.Health.Band "watch"}}text-amber-700{{else}}text-red-700{{end}}">{{if eq $a.Health.Band "healthy"}}Healthy{{else if eq $a.Health.Band "watch"}}Watch{{else}}At risk{{end}}</p>
       </div>
     </div>
 
@@ -33,7 +33,7 @@
       </div>
       <div><dt class="text-gray-500">Contract value</dt><dd class="mt-0.5 font-medium text-gray-900">{{money $a.ContractValue}}</dd></div>
       <div><dt class="text-gray-500">Open tickets</dt><dd class="mt-0.5 font-medium text-gray-900">{{$a.Activity.OpenTickets}}{{if $a.Activity.UrgentOpen}} <span class="text-red-600 font-normal">({{$a.Activity.UrgentOpen}} high/urgent)</span>{{end}}</dd></div>
-      <div><dt class="text-gray-500">Last ticket</dt><dd class="mt-0.5 font-medium text-gray-900">{{if ge $a.Health.DaysSinceLast 0}}{{$a.Health.DaysSinceLast}} days ago{{else}}<span class="text-gray-400 font-normal">None</span>{{end}}</dd></div>
+      <div><dt class="text-gray-500">Last ticket</dt><dd class="mt-0.5 font-medium text-gray-900">{{if eq $a.Health.DaysSinceLast 0}}Today{{else if eq $a.Health.DaysSinceLast 1}}Yesterday{{else if gt $a.Health.DaysSinceLast 1}}{{$a.Health.DaysSinceLast}} days ago{{else}}<span class="text-gray-400 font-normal">None</span>{{end}}</dd></div>
       <div>
         <dt class="text-gray-500">Owner</dt>
         {{if eq .User.Role "admin"}}
@@ -41,7 +41,7 @@
           <form method="POST" action="/accounts/{{$a.OrgID}}/owner" class="flex items-center gap-1">
             {{.CSRFField}}
             <select name="owner_user_id" class="rounded-lg border border-gray-300 px-2 py-1 text-sm max-w-[11rem]" data-autosubmit>
-              <option value="">{{if $a.OwnerRef}}From Zendesk: {{$a.OwnerRef}}{{else}}Unassigned{{end}}</option>
+              <option value="">{{if $a.OwnerRef}}{{if $a.OwnerUserID.Valid}}Use Zendesk field ({{$a.OwnerRef}}){{else}}{{$a.OwnerName}} (Zendesk){{end}}{{else}}Unassigned{{end}}</option>
               {{range .Users}}<option value="{{.ID}}" {{if and $a.OwnerUserID.Valid (eq (printf "%d" $a.OwnerUserID.Int64) (printf "%d" .ID))}}selected{{end}}>{{.Name}}</option>{{end}}
             </select>
           </form>

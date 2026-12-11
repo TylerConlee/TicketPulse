@@ -35,8 +35,8 @@ func TestScoreAccount_RiskSignalsAndCaps(t *testing.T) {
 	r := ScoreAccount(AccountActivity{
 		OpenTickets: 6, UrgentOpen: 5, // 5*8=40, capped 24
 		BadCSAT90d: 1, GoodCSAT90d: 1, // -10, +2
-		SLABreaches30d: 2, // -12
-		Tickets30d: 12, Tickets90dBefore: 9, // spike: 12 > 2*3 -> -10
+		SLABreaches30d: 2,                       // -12
+		Tickets30d:     12, Tickets90dBefore: 9, // spike: 12 > 2*3 -> -10
 		LastTicketAt: testNow, HasTicketHistory: true,
 	}, w, 60, testNow)
 	assert.Equal(t, 100-24-10+2-12-10, r.Score)

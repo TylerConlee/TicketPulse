@@ -212,7 +212,7 @@ func (h *AppHandler) AccountWatchHandler(w http.ResponseWriter, r *http.Request)
 		http.NotFound(w, r)
 		return
 	}
-	watched := r.FormValue("watched") == "true"
+	watched := lastFormValue(r, "watched") == "true" // hidden "false" + checkbox "true"
 	if err := models.SetAccountWatch(r.Context(), h.DB, orgID, watched, r.FormValue("channel_id"), r.FormValue("channel_name")); err != nil {
 		http.Error(w, "Unable to update account", http.StatusInternalServerError)
 		return

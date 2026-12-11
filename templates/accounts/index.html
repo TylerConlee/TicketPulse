@@ -25,7 +25,7 @@
       <div class="flex items-center gap-1 text-sm">
         <a href="/accounts" class="px-3 py-1.5 rounded-lg {{if not .View}}bg-brand-50 text-brand-700 font-medium{{else}}text-gray-600 hover:bg-gray-50{{end}}">Active ({{index .Counts "all"}})</a>
         <a href="/accounts?view=mine" class="px-3 py-1.5 rounded-lg {{if eq .View "mine"}}bg-brand-50 text-brand-700 font-medium{{else}}text-gray-600 hover:bg-gray-50{{end}}">Mine ({{index .Counts "mine"}})</a>
-        <a href="/accounts?view=all" class="px-3 py-1.5 rounded-lg {{if eq .View "all"}}bg-brand-50 text-brand-700 font-medium{{else}}text-gray-600 hover:bg-gray-50{{end}}">All {{.TotalSynced}}</a>
+        <a href="/accounts?view=all" class="px-3 py-1.5 rounded-lg {{if eq .View "all"}}bg-brand-50 text-brand-700 font-medium{{else}}text-gray-600 hover:bg-gray-50{{end}}">All ({{.TotalSynced}})</a>
       </div>
       <form method="GET" action="/accounts" class="flex items-center gap-2">
         {{if .View}}<input type="hidden" name="view" value="{{.View}}">{{end}}
@@ -70,7 +70,7 @@
               {{else}}<span class="text-gray-300">&ndash;</span>{{end}}
             </td>
             <td class="px-5 py-2.5 text-right tabular-nums text-gray-700">{{money .ContractValue}}</td>
-            <td class="px-5 py-2.5 text-gray-600">{{if .OwnerName}}{{.OwnerName}}{{else}}<span class="text-gray-300">Unassigned</span>{{end}}</td>
+            <td class="px-5 py-2.5 text-gray-600 whitespace-nowrap">{{if .OwnerName}}{{.OwnerName}}{{else}}<span class="text-gray-300">Unassigned</span>{{end}}</td>
           </tr>
           {{else}}
           <tr><td colspan="7" class="px-5 py-10 text-center text-gray-500">

@@ -16,4 +16,4 @@ The summary lists tickets updated since the end of the previous work day, open t
 
 ## Daily alert log (admins)
 
-An admin can post a daily roll-up of alert activity to one channel under **Admin > Configuration > Daily Alert Log**: alerts sent by type, channel, and tag, the most-alerted tickets, skipped alerts by reason, and acknowledgment rate and average time to acknowledge.
+An admin can post a daily roll-up of alert activity to one channel under **Admin > Configuration > Daily Alert Log**: alerts sent by type, channel, and tag, the most-alerted tickets, skipped alerts by reason, and acknowledgment rate and average time to acknowledge. "Yesterday" is the previous calendar day in the display timezone set under **Admin > Configuration > General Settings**.

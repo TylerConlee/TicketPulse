@@ -2,6 +2,17 @@
 
 Database migrations run automatically at startup. Back up the database file before upgrading, and keep `SESSION_KEY` unchanged.
 
+## Upgrading to the UTC timestamps release
+
+TicketPulse now stores every time in UTC and shows times in a display timezone you choose. Earlier versions wrote alert times in the server's local time but everything else in UTC, so on a server not set to UTC, time-to-acknowledge was off by the UTC offset and the daily alert log could count alerts on the wrong day.
+
+- **Existing alert times are converted once, at startup.** TicketPulse works out the zone they were written in: `LEGACY_TIMEZONE` if you set it, otherwise the server's zone (`TZ` or `/etc/localtime`). The Docker image had no timezone data before this release, so Docker deployments ran in UTC even with `TZ` set, and nothing is converted for them. The startup log shows a line such as `Data migration utc_alert_timestamps: converted 1234 alert timestamps to UTC from TZ=America/Chicago`.
+- **Set `LEGACY_TIMEZONE` before upgrading if the server's timezone ever changed** while TicketPulse was running on it, to the zone it ran in for most of that time, for example `LEGACY_TIMEZONE=America/Chicago`. You can remove it after the upgrade.
+- **Display timezone.** The daily alert log's timezone setting is now the app-wide **Display timezone** under **Admin > Configuration > General Settings**, and your existing choice carries over. It sets where a day starts for the daily alert log and "alerts today", and how times are shown in the web UI. Each person's profile timezone overrides it for what they see.
+- **Timezone settings now work in Docker.** Timezone data is built into TicketPulse. Before this, named timezones such as `America/New_York` silently fell back to UTC in the Docker image.
+- **Slack.** SLA due times in alerts now use Slack's date formatting, so each person sees them in their own Slack timezone.
+- **New migration.** `009_data_migrations` adds a small table recording one-time data conversions.
+
 ## Upgrading to the OAuth and Customer Success release
 
 - **Zendesk authentication.** Existing deployments keep running on their API token in legacy mode, with a countdown banner for admins. Zendesk deactivates all API tokens on April 30, 2027. Switch to an OAuth client before then: see [Migrating from an API token](../setup/zendesk.md#migrating-from-an-api-token).

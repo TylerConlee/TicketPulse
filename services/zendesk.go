@@ -373,7 +373,7 @@ func shouldSendUpdateAlertWithReason(ticket *zendesk.Ticket, pollingState *Polli
 
 func sendGenericAlert(ctx context.Context, database db.Database, alert *models.TagAlert, ticket *zendesk.Ticket, slaData map[int64]SLAInfo, slackService *SlackService, zc *ZendeskClient) {
 	logAlert(alert, ticket, alert.AlertType)
-	timestamp := time.Now().Format("2006-01-02 15:04:05")
+	timestamp := models.DBTime(models.Now())
 	alertLog := models.AlertLog{
 		UserID:    int64(alert.User.ID),
 		TicketID:  int64(ticket.ID),
@@ -461,7 +461,7 @@ func handleSLAAlerts(ctx context.Context, database db.Database, alert *models.Ta
 		cacheSLAAlert(ctx, database, alert, ticket, alertType, metricType, metric.BreachAt, label)
 
 		logAlert(alert, ticket, alertType)
-		timestamp := time.Now().Format("2006-01-02 15:04:05")
+		timestamp := models.DBTime(models.Now())
 		if err := models.CreateAlertLog(ctx, database, models.AlertLog{
 			UserID:    int64(alert.User.ID),
 			TicketID:  int64(ticket.ID),

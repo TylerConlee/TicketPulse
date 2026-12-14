@@ -391,7 +391,7 @@ func (s *CSService) alertAccountChanges(ctx context.Context, cfg *CustomerSucces
 
 		if relevant && channel != "" {
 			if prev, ok := models.GetScoreOn(ctx, s.db, a.OrgID, weekAgo); ok && prev-a.Health.Score >= cfg.HealthDropThreshold {
-				ref := now.Format("2006-01-02")
+				ref := now.UTC().Format("2006-01-02")
 				if fresh, _ := models.TryRecordCSAlert(ctx, s.db, a.OrgID, CSAlertHealthDrop, ref); fresh {
 					text := fmt.Sprintf(":chart_with_downwards_trend: *%s* health dropped from %d to %d this week.%s",
 						a.Name, prev, a.Health.Score, topSignals(&a.Health, 3))

@@ -237,11 +237,16 @@ func (h *AppHandler) AlertsHistoryHandler(w http.ResponseWriter, r *http.Request
 	perPage := 25
 	offset := (page - 1) * perPage
 
-	stats, _ := models.GetAlertHistoryStats(h.DB, userID)
+	viewer := h.getCurrentUser(r)
+	loc := h.displayLocation(&viewer)
+	stats, _ := models.GetAlertHistoryStats(h.DB, userID, loc)
 	logs, total, err := models.GetAlertHistoryPaginated(h.DB, userID, perPage, offset)
 	if err != nil {
 		http.Error(w, "Unable to retrieve alert history", http.StatusInternalServerError)
 		return
+	}
+	for i := range logs {
+		logs[i].Timestamp = models.FormatInZone(logs[i].Timestamp, loc)
 	}
 
 	totalPages := (total + perPage - 1) / perPage

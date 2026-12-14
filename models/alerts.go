@@ -271,15 +271,22 @@ type TypeCount struct {
 }
 
 // GetAlertHistoryStats returns aggregate statistics for a user's alert history.
-func GetAlertHistoryStats(db db.Database, userID int) (AlertHistoryStats, error) {
+// "Today" is the current calendar day in loc.
+func GetAlertHistoryStats(db db.Database, userID int, loc *time.Location) (AlertHistoryStats, error) {
 	var stats AlertHistoryStats
 
 	if err := db.QueryRow("SELECT COUNT(*) FROM alert_logs WHERE user_id = ?", userID).Scan(&stats.TotalAlerts); err != nil {
 		return stats, err
 	}
 
-	today := time.Now().Format("2006-01-02")
-	if err := db.QueryRow("SELECT COUNT(*) FROM alert_logs WHERE user_id = ? AND timestamp LIKE ?", userID, today+"%").Scan(&stats.AlertsToday); err != nil {
+	if loc == nil {
+		loc = time.UTC
+	}
+	start, end, err := DayBounds(Now().In(loc).Format("2006-01-02"), loc)
+	if err != nil {
+		return stats, err
+	}
+	if err := db.QueryRow("SELECT COUNT(*) FROM alert_logs WHERE user_id = ? AND timestamp >= ? AND timestamp < ?", userID, start, end).Scan(&stats.AlertsToday); err != nil {
 		return stats, err
 	}
 
@@ -461,28 +468,34 @@ type DailyAlertSummary struct {
 	Acknowledgments DailyAckStats
 }
 
-func GetDailyAlertSummary(ctx context.Context, database db.Database, date string) (*DailyAlertSummary, error) {
+// GetDailyAlertSummary summarizes alert activity for one calendar day
+// ("YYYY-MM-DD") in loc. Stored timestamps are UTC, so the day is converted to
+// an exact UTC range rather than matched by date prefix.
+func GetDailyAlertSummary(ctx context.Context, database db.Database, date string, loc *time.Location) (*DailyAlertSummary, error) {
 	summary := &DailyAlertSummary{}
-	datePrefix := date + "%"
+	start, end, err := DayBounds(date, loc)
+	if err != nil {
+		return nil, err
+	}
 
 	if err := database.QueryRowContext(ctx,
-		"SELECT COUNT(*) FROM alert_logs WHERE timestamp LIKE ?", datePrefix).Scan(&summary.TotalAlerts); err != nil {
+		"SELECT COUNT(*) FROM alert_logs WHERE timestamp >= ? AND timestamp < ?", start, end).Scan(&summary.TotalAlerts); err != nil {
 		return nil, err
 	}
 
 	// Previous day count for trend
-	prev, err := time.Parse("2006-01-02", date)
-	if err == nil {
-		prevDate := prev.AddDate(0, 0, -1).Format("2006-01-02")
-		if err := database.QueryRowContext(ctx,
-			"SELECT COUNT(*) FROM alert_logs WHERE timestamp LIKE ?", prevDate+"%").Scan(&summary.PreviousDay); err != nil {
-			return nil, err
+	if prev, err := time.ParseInLocation("2006-01-02", date, time.UTC); err == nil {
+		if pStart, pEnd, err := DayBounds(prev.AddDate(0, 0, -1).Format("2006-01-02"), loc); err == nil {
+			if err := database.QueryRowContext(ctx,
+				"SELECT COUNT(*) FROM alert_logs WHERE timestamp >= ? AND timestamp < ?", pStart, pEnd).Scan(&summary.PreviousDay); err != nil {
+				return nil, err
+			}
 		}
 	}
 
 	// By type
 	typeRows, err := database.Query(
-		"SELECT alert_type, COUNT(*) as cnt FROM alert_logs WHERE timestamp LIKE ? GROUP BY alert_type ORDER BY cnt DESC", datePrefix)
+		"SELECT alert_type, COUNT(*) as cnt FROM alert_logs WHERE timestamp >= ? AND timestamp < ? GROUP BY alert_type ORDER BY cnt DESC", start, end)
 	if err == nil {
 		for typeRows.Next() {
 			var tc DailyAlertTypeCount
@@ -499,8 +512,8 @@ func GetDailyAlertSummary(ctx context.Context, database db.Database, date string
 		`SELECT COALESCE(uta.slack_channel_name, uta.slack_channel_id) as ch, COUNT(*) as cnt
 		 FROM alert_logs al
 		 INNER JOIN user_tag_alerts uta ON al.user_id = uta.user_id AND al.tag = uta.tag AND al.alert_type = uta.alert_type
-		 WHERE al.timestamp LIKE ?
-		 GROUP BY ch ORDER BY cnt DESC`, datePrefix)
+		 WHERE al.timestamp >= ? AND al.timestamp < ?
+		 GROUP BY ch ORDER BY cnt DESC`, start, end)
 	if err == nil {
 		for channelRows.Next() {
 			var cc DailyAlertChannelCount
@@ -514,7 +527,7 @@ func GetDailyAlertSummary(ctx context.Context, database db.Database, date string
 
 	// By tag
 	tagRows, err := database.Query(
-		"SELECT tag, COUNT(*) as cnt FROM alert_logs WHERE timestamp LIKE ? GROUP BY tag ORDER BY cnt DESC LIMIT 10", datePrefix)
+		"SELECT tag, COUNT(*) as cnt FROM alert_logs WHERE timestamp >= ? AND timestamp < ? GROUP BY tag ORDER BY cnt DESC LIMIT 10", start, end)
 	if err == nil {
 		for tagRows.Next() {
 			var tc DailyAlertTagCount
@@ -528,7 +541,7 @@ func GetDailyAlertSummary(ctx context.Context, database db.Database, date string
 
 	// Top tickets
 	ticketRows, err := database.Query(
-		"SELECT ticket_id, COUNT(*) as cnt FROM alert_logs WHERE timestamp LIKE ? GROUP BY ticket_id ORDER BY cnt DESC LIMIT 5", datePrefix)
+		"SELECT ticket_id, COUNT(*) as cnt FROM alert_logs WHERE timestamp >= ? AND timestamp < ? GROUP BY ticket_id ORDER BY cnt DESC LIMIT 5", start, end)
 	if err == nil {
 		for ticketRows.Next() {
 			var tt DailyTopTicket
@@ -543,7 +556,7 @@ func GetDailyAlertSummary(ctx context.Context, database db.Database, date string
 	// Skipped alerts grouped by reason
 	skipRows, err := database.Query(
 		`SELECT skip_reason, COUNT(*) as cnt FROM skipped_alerts
-		 WHERE created_at LIKE ? GROUP BY skip_reason ORDER BY cnt DESC`, datePrefix)
+		 WHERE created_at >= ? AND created_at < ? GROUP BY skip_reason ORDER BY cnt DESC`, start, end)
 	if err == nil {
 		for skipRows.Next() {
 			var sg DailySkippedGroup
@@ -560,7 +573,7 @@ func GetDailyAlertSummary(ctx context.Context, database db.Database, date string
 		reason := summary.Skipped[i].SkipReason
 		detailRows, err := database.Query(
 			`SELECT DISTINCT ticket_id, COALESCE(label, '') FROM skipped_alerts
-			 WHERE created_at LIKE ? AND skip_reason = ? LIMIT 20`, datePrefix, reason)
+			 WHERE created_at >= ? AND created_at < ? AND skip_reason = ? LIMIT 20`, start, end, reason)
 		if err == nil {
 			for detailRows.Next() {
 				var tid int64
@@ -579,7 +592,7 @@ func GetDailyAlertSummary(ctx context.Context, database db.Database, date string
 
 	// Acknowledgment stats
 	if err := database.QueryRowContext(ctx,
-		"SELECT COUNT(*) FROM acknowledgment_logs WHERE acknowledged_at LIKE ?", datePrefix).Scan(&summary.Acknowledgments.TotalAcknowledged); err != nil {
+		"SELECT COUNT(*) FROM acknowledgment_logs WHERE acknowledged_at >= ? AND acknowledged_at < ?", start, end).Scan(&summary.Acknowledgments.TotalAcknowledged); err != nil {
 		return nil, err
 	}
 
@@ -589,7 +602,7 @@ func GetDailyAlertSummary(ctx context.Context, database db.Database, date string
 			(julianday(ak.acknowledged_at) - julianday(al.timestamp)) * 86400
 		), 0) FROM acknowledgment_logs ak
 		INNER JOIN alert_logs al ON ak.alert_log_id = al.id
-		WHERE ak.acknowledged_at LIKE ?`, datePrefix).Scan(&summary.Acknowledgments.AvgAckSeconds); err != nil {
+		WHERE ak.acknowledged_at >= ? AND ak.acknowledged_at < ?`, start, end).Scan(&summary.Acknowledgments.AvgAckSeconds); err != nil {
 		return nil, err
 	}
 

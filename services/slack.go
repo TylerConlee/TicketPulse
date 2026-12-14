@@ -203,7 +203,7 @@ func (s *SlackService) StartSocketMode(ctx context.Context) {
 }
 
 func (s *SlackService) HandleAcknowledge(callback *slack.InteractionCallback) {
-	now := time.Now()
+	now := models.Now()
 	slackUserID := callback.User.ID
 
 	// Parse the ticket ID from the button value (format: "acknowledge_{ticketID}")
@@ -257,7 +257,7 @@ func (s *SlackService) HandleAcknowledge(callback *slack.InteractionCallback) {
 			}
 
 			noteBody := fmt.Sprintf("%s has acknowledged a TicketPulse alert for %s at %s",
-				userInfo.RealName, alertType, now.Format(time.RFC1123))
+				userInfo.RealName, alertType, now.Format("Jan 2, 2006 15:04 UTC"))
 			if err := s.ZendeskClient.AddInternalNote(ticketID, noteBody); err != nil {
 				log.Printf("HandleAcknowledge: failed to add internal note to ticket %d: %v", ticketID, err)
 				zendeskErrors = append(zendeskErrors, "internal note failed")
@@ -333,7 +333,7 @@ func (s *SlackService) SendSlackMessageWithClient(channelID, alertType, slaLabel
 	// Determine the SLA expiration time if present
 	slaExpiration := ""
 	if slaInfo != nil && len(slaInfo.PolicyMetrics) > 0 {
-		slaExpiration = slaInfo.PolicyMetrics[0].BreachAt.Format("2006-01-02 15:04")
+		slaExpiration = slackDate(slaInfo.PolicyMetrics[0].BreachAt)
 	}
 
 	// Map ticket priority levels to image URLs for color representation

@@ -444,7 +444,7 @@ func filterTicketsWithActiveSLA(tickets []zendesk.Ticket, slaData map[int64]SLAI
 func compileSummaryMessage(userName string, unreadTickets, openTicketsWithSLA []zendesk.Ticket, csatRatings []SatisfactionRating, since time.Time) string {
 	var sb strings.Builder
 
-	fmt.Fprintf(&sb, "Hello %s! Here's your Daily Summary for %s:\n\n", userName, time.Now().Format("January 2, 2006"))
+	fmt.Fprintf(&sb, "Hello %s! Here's your Daily Summary for %s:\n\n", userName, time.Now().In(since.Location()).Format("January 2, 2006"))
 
 	// Unread Tickets
 	if len(unreadTickets) > 0 {

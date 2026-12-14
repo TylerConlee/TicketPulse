@@ -856,6 +856,11 @@ func (zc *ZendeskClient) GetLastPublicCommentTime(ctx context.Context, ticketID 
 			if c.Public == nil || !*c.Public {
 				continue
 			}
+			if c.AuthorID <= 0 {
+				// Triggers and other system actions comment as author -1:
+				// not the customer, and not a user that can be looked up.
+				return c.CreatedAt, false, nil
+			}
 			author, err := zc.GetRequesterByID(c.AuthorID)
 			if err != nil {
 				return time.Time{}, false, fmt.Errorf("failed to retrieve author details for ticket %d: %w", ticketID, err)

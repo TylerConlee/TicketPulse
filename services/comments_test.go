@@ -156,3 +156,22 @@ func TestLastPublicComment_OnlyInternalNotes(t *testing.T) {
 	_, _, err := zc.GetLastPublicCommentTime(context.Background(), 99)
 	assert.ErrorContains(t, err, "no public comments")
 }
+
+// Trigger and automation comments use author_id -1; a public one is the latest
+// word but not the customer's, and must not fail the lookup.
+func TestLastPublicComment_SystemAuthor(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	f := &fakeCommentsZendesk{
+		roles: map[int64]string{2: "end-user"},
+		comments: []fakeComment{
+			{ID: 1, Public: true, AuthorID: 2, CreatedAt: now.Add(-time.Hour)},
+			{ID: 2, Public: true, AuthorID: -1, CreatedAt: now.Add(-time.Minute)},
+		},
+	}
+	zc := newFakeZendeskClient(t, f)
+	ts, isEndUser, err := zc.GetLastPublicCommentTime(context.Background(), 99)
+	require.NoError(t, err)
+	assert.False(t, isEndUser)
+	assert.Equal(t, now.Add(-time.Minute), ts.UTC())
+	assert.EqualValues(t, 0, atomic.LoadInt32(&f.userCalls))
+}

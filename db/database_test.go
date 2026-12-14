@@ -18,7 +18,7 @@ func setup() {
 
 // teardown closes the test database after each test
 func teardown() {
-	testDB.Close()
+	_ = testDB.Close()
 }
 
 func TestNewDatabase(t *testing.T) {
@@ -168,7 +168,7 @@ func TestInitDB(t *testing.T) {
 	// Set up a temporary database file
 	tmpFile, err := os.CreateTemp("", "testdb-*.sqlite")
 	assert.NoError(t, err, "Expected no error creating temporary database file")
-	defer os.Remove(tmpFile.Name()) // Clean up the file afterward
+	defer func() { _ = os.Remove(tmpFile.Name()) }() // Clean up the file afterward
 
 	// Initialize the database
 	database := db.InitDB(tmpFile.Name())

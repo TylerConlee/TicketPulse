@@ -106,11 +106,5 @@ func AdminMiddlewareWithDB(database db.Database) func(http.Handler) http.Handler
 
 // LoginHandler serves the login page, redirecting already-authenticated users.
 func (h *AppHandler) LoginHandler(w http.ResponseWriter, r *http.Request) {
-	session, _ := store.Get(r, "session-name")
-	if _, ok := session.Values["user_id"].(int); ok {
-		http.Redirect(w, r, "/dashboard", http.StatusSeeOther)
-		return
-	}
-
-	http.ServeFile(w, r, "templates/login.html")
+	h.LoginPageHandler(w, r)
 }

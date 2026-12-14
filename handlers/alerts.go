@@ -48,7 +48,7 @@ func (h *AppHandler) AlertsPageHandler(w http.ResponseWriter, r *http.Request, s
 	data["TagAlerts"] = tagAlerts
 	data["AlertCount"] = len(tagAlerts)
 
-	t := template.Must(template.ParseFiles("templates/layout.html", "templates/alerts/index.html"))
+	t := template.Must(template.New("").Funcs(funcMap).ParseFiles("templates/layout.html", "templates/alerts/index.html"))
 	if err := t.ExecuteTemplate(w, "layout.html", data); err != nil {
 		log.Printf("Error rendering alerts template: %v", err)
 		http.Error(w, "Unable to render template", http.StatusInternalServerError)
@@ -69,19 +69,24 @@ func (h *AppHandler) AlertsAddHandler(w http.ResponseWriter, r *http.Request, sl
 		return
 	}
 
-	tag := strings.TrimSpace(r.FormValue("tag"))
+	tag := ruleTagFromForm(r)
 	slackChannelID := r.FormValue("slack_channel")
 	alertTypes := r.Form["alert_type"]
+	conds := conditionsFromForm(r)
 
 	if tag == "" || slackChannelID == "" || len(alertTypes) == 0 {
 		http.Error(w, "Tag, channel, and at least one alert type are required", http.StatusBadRequest)
+		return
+	}
+	if tag == services.AnyTag && conds.IsEmpty() {
+		http.Error(w, "Rules without a tag need at least one condition (organization, priority, group, status or field)", http.StatusBadRequest)
 		return
 	}
 
 	channelName := resolveChannelName(slackService, slackChannelID)
 
 	for _, alertType := range alertTypes {
-		if err := models.CreateTagAlert(h.DB, userID, tag, slackChannelID, channelName, alertType); err != nil {
+		if err := models.CreateTagAlertWithConditions(h.DB, userID, tag, slackChannelID, channelName, alertType, conds.JSON()); err != nil {
 			log.Printf("Error creating tag alert: %v", err)
 			http.Error(w, "Unable to add tag alert", http.StatusInternalServerError)
 			return
@@ -213,7 +218,7 @@ func (h *AppHandler) AlertsTagsJSONHandler(w http.ResponseWriter, r *http.Reques
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(tags)
+	_ = json.NewEncoder(w).Encode(tags)
 }
 
 // AlertsHistoryHandler renders the alert history page with stats and paginated log.
@@ -281,7 +286,8 @@ func buildChannelList(slackService *services.SlackService) []struct {
 	if err != nil {
 		return channels
 	}
-	for _, ch := range slackChannels {
+	for i := range slackChannels {
+		ch := &slackChannels[i]
 		channels = append(channels, struct {
 			ID   string
 			Name string
@@ -301,7 +307,8 @@ func resolveChannelName(slackService *services.SlackService, channelID string) s
 	if err != nil {
 		return ""
 	}
-	for _, ch := range channels {
+	for i := range channels {
+		ch := &channels[i]
 		if ch.ID == channelID {
 			return ch.Name
 		}
@@ -313,7 +320,8 @@ func groupAlertsByChannel(alerts []models.TagAlert) []channelGroup {
 	groupMap := make(map[string]*channelGroup)
 	var order []string
 
-	for _, alert := range alerts {
+	for i := range alerts {
+		alert := &alerts[i]
 		if _, exists := groupMap[alert.SlackChannelID]; !exists {
 			name := alert.SlackChannelName
 			if name == "" {
@@ -326,7 +334,7 @@ func groupAlertsByChannel(alerts []models.TagAlert) []channelGroup {
 			order = append(order, alert.SlackChannelID)
 		}
 		g := groupMap[alert.SlackChannelID]
-		g.Alerts = append(g.Alerts, alert)
+		g.Alerts = append(g.Alerts, *alert)
 	}
 
 	var groups []channelGroup

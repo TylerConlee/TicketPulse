@@ -1,0 +1,7 @@
+{{define "health_pill"}}
+<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium
+  {{if eq .Band "healthy"}}bg-green-100 text-green-800{{else if eq .Band "watch"}}bg-amber-100 text-amber-800{{else}}bg-red-100 text-red-800{{end}}">
+  <span class="tabular-nums font-semibold">{{.Score}}</span>
+  {{if eq .Band "healthy"}}Healthy{{else if eq .Band "watch"}}Watch{{else}}At risk{{end}}
+</span>
+{{end}}

@@ -19,9 +19,10 @@ var encryptionKey []byte
 
 // SensitiveKeys is the set of configuration keys whose values are encrypted at rest.
 var SensitiveKeys = map[string]bool{
-	"zendesk_api_key": true,
-	"slack_bot_token": true,
-	"slack_app_token": true,
+	"zendesk_api_key":             true,
+	"zendesk_oauth_client_secret": true,
+	"slack_bot_token":             true,
+	"slack_app_token":             true,
 }
 
 // InitEncryption derives a 32-byte AES key from the session key using HKDF.

@@ -38,6 +38,7 @@ type App struct {
 	SlackService     *services.SlackService
 	DashboardService *services.DashboardService
 	SchedulerService *services.SchedulerService
+	CSService        *services.CSService
 	configNotify     chan struct{}
 }
 
@@ -57,6 +58,7 @@ func main() {
 	}
 
 	initSessionAndAuth()
+	checkLoginProviders(database)
 
 	configCache := services.NewConfigCache(database, 5*time.Minute)
 
@@ -105,7 +107,7 @@ func main() {
 			return
 		}
 
-		zendeskClient, err := services.NewZendeskClient(database)
+		zendeskClient, err := services.NewZendeskClientWithConfig(configCache, &http.Client{})
 		if err != nil {
 			slog.Error("Failed to initialize Zendesk client for Slack service", "error", err)
 		} else {
@@ -122,6 +124,9 @@ func main() {
 		go pollingService.StartPolling(ctx)
 
 		go app.SchedulerService.StartScheduler(ctx)
+
+		app.CSService = services.NewCSService(database, configCache, slackService)
+		go app.CSService.Start(ctx)
 	}()
 
 	quit := make(chan os.Signal, 1)
@@ -156,12 +161,23 @@ func initDatabase() db.Database {
 }
 
 func loadEnvVariables() {
-	err := godotenv.Load()
-	if err != nil {
-		if os.Getenv("GOOGLE_CLIENT_ID") == "" || os.Getenv("GOOGLE_CLIENT_SECRET") == "" {
-			log.Fatal("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must be set")
-		}
+	// A .env file is optional; environment variables work on their own.
+	_ = godotenv.Load()
+}
+
+// checkLoginProviders makes sure at least one sign-in method can work. Google
+// needs GOOGLE_CLIENT_ID/SECRET; Sign in with Zendesk needs a Zendesk subdomain and
+// OAuth client, from the database or ZENDESK_* environment variables.
+func checkLoginProviders(database db.Database) {
+	zd := services.LoadZendeskSettings(func(key string) (string, error) {
+		return models.GetConfiguration(database, key)
+	})
+	zendeskLogin := zd.Subdomain != "" && zd.HasOAuth()
+	if !handlers.GoogleLoginEnabled() && !zendeskLogin {
+		log.Fatal("No sign-in method is configured. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, " +
+			"or set ZENDESK_SUBDOMAIN, ZENDESK_OAUTH_CLIENT_ID and ZENDESK_OAUTH_CLIENT_SECRET to use Sign in with Zendesk.")
 	}
+	slog.Info("Sign-in methods", "google", handlers.GoogleLoginEnabled(), "zendesk", zendeskLogin)
 }
 
 func initSessionAndAuth() {
@@ -257,12 +273,8 @@ func (app *App) checkSlackPolling(startPollingChan chan struct{}) {
 }
 
 func (app *App) checkZendeskConfig() bool {
-	requiredConfigs := []string{"zendesk_subdomain", "zendesk_email", "zendesk_api_key"}
-	for _, key := range requiredConfigs {
-		value, err := app.ConfigCache.Get(key)
-		if err != nil || value == "" {
-			return false
-		}
+	if err := services.LoadZendeskSettings(app.ConfigCache.Get).Validate(); err != nil {
+		return false
 	}
 	botToken, err := app.ConfigCache.Get("slack_bot_token")
 	if err != nil || botToken == "" {
@@ -300,7 +312,9 @@ func (app *App) setupRouter() *mux.Router {
 		authLimiter.SetTrustedProxies(strings.Split(proxyCIDRs, ","))
 	}
 
-	r.HandleFunc("/login", serveLoginPage).Methods("GET")
+	r.HandleFunc("/login", appHandler.LoginPageHandler).Methods("GET")
+	r.Handle("/auth/zendesk/login", authLimiter.Middleware(http.HandlerFunc(appHandler.ZendeskLoginHandler))).Methods("GET")
+	r.Handle("/auth/zendesk/callback", authLimiter.Middleware(http.HandlerFunc(appHandler.ZendeskCallbackHandler))).Methods("GET")
 	r.Handle("/auth/google/login", authLimiter.Middleware(http.HandlerFunc(appHandler.GoogleLoginHandler))).Methods("GET")
 	r.Handle("/auth/google/callback", authLimiter.Middleware(http.HandlerFunc(appHandler.GoogleCallbackHandler))).Methods("GET")
 	r.HandleFunc("/unauthorized", serveUnauthorizedPage).Methods("GET")
@@ -332,7 +346,7 @@ func (app *App) healthHandler(w http.ResponseWriter, r *http.Request) {
 		status["status"] = "unhealthy"
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(status)
+	_ = json.NewEncoder(w).Encode(status)
 }
 
 func (app *App) readyHandler(w http.ResponseWriter, r *http.Request) {
@@ -352,11 +366,7 @@ func (app *App) readyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(status)
-}
-
-func serveLoginPage(w http.ResponseWriter, r *http.Request) {
-	http.ServeFile(w, r, "templates/login.html")
+	_ = json.NewEncoder(w).Encode(status)
 }
 
 func serveUnauthorizedPage(w http.ResponseWriter, r *http.Request) {
@@ -433,9 +443,23 @@ func (app *App) setupProtectedRoutes(r *mux.Router, appHandler *handlers.AppHand
 	protected.HandleFunc("/alerts/tags", func(w http.ResponseWriter, r *http.Request) {
 		appHandler.AlertsTagsJSONHandler(w, r)
 	}).Methods("GET")
+	protected.HandleFunc("/alerts/options", appHandler.AlertOptionsHandler).Methods("GET")
+	protected.HandleFunc("/alerts/orgs", appHandler.AlertOrgSearchHandler).Methods("GET")
+	protected.HandleFunc("/alerts/preview", appHandler.AlertPreviewHandler).Methods("POST")
 	protected.HandleFunc("/alerts/history", func(w http.ResponseWriter, r *http.Request) {
 		appHandler.AlertsHistoryHandler(w, r)
 	}).Methods("GET")
+
+	protected.HandleFunc("/board", appHandler.BoardPageHandler).Methods("GET")
+	protected.HandleFunc("/board/data", appHandler.BoardDataHandler).Methods("GET")
+	protected.HandleFunc("/accounts", func(w http.ResponseWriter, r *http.Request) {
+		appHandler.AccountsHandler(w, r, app.CSService)
+	}).Methods("GET")
+	protected.HandleFunc("/accounts/{id:[0-9]+}", func(w http.ResponseWriter, r *http.Request) {
+		appHandler.AccountDetailHandler(w, r, app.SlackService)
+	}).Methods("GET")
+	protected.HandleFunc("/accounts/{id:[0-9]+}/watch", appHandler.AccountWatchHandler).Methods("POST")
+	protected.HandleFunc("/accounts/{id:[0-9]+}/owner", appHandler.AccountOwnerHandler).Methods("POST")
 
 	protected.HandleFunc("/setup", appHandler.SetupHandler).Methods("GET", "POST")
 	protected.HandleFunc("/setup/test-zendesk", appHandler.TestZendeskHandler).Methods("POST")
@@ -456,6 +480,12 @@ func (app *App) setupAdminRoutes(protected *mux.Router, appHandler *handlers.App
 	admin.HandleFunc("/users/new", appHandler.NewUserHandler).Methods("GET", "POST")
 	admin.HandleFunc("/tags", appHandler.TagManagementHandler).Methods("GET")
 	admin.HandleFunc("/tag/delete/{id}", appHandler.DeleteTagAlertHandler).Methods("POST")
+	admin.HandleFunc("/customer-success", func(w http.ResponseWriter, r *http.Request) {
+		appHandler.CSSettingsHandler(w, r, app.SlackService, app.CSService)
+	}).Methods("GET", "POST")
+	admin.HandleFunc("/diagnostics", func(w http.ResponseWriter, r *http.Request) {
+		appHandler.DiagnosticsHandler(w, r, app.SlackService)
+	}).Methods("GET")
 	admin.HandleFunc("/configuration", func(w http.ResponseWriter, r *http.Request) {
 		appHandler.ConfigurationHandler(w, r, app.SlackService)
 	}).Methods("GET", "POST")

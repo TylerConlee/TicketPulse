@@ -119,10 +119,10 @@ func TestFilterTicketsNeedingCommentCheck(t *testing.T) {
 	oldTime := time.Now().Add(-20 * time.Minute)
 
 	tickets := []TicketContext{
-		{Ticket: zendesk.Ticket{ID: 1, UpdatedAt: &recentTime}},   // Should include
-		{Ticket: zendesk.Ticket{ID: 2, UpdatedAt: &oldTime}},     // Should not include
-		{Ticket: zendesk.Ticket{ID: 3, UpdatedAt: &recentTime}},  // Should include
-		{Ticket: zendesk.Ticket{ID: 4, UpdatedAt: nil}},          // Should not include (nil)
+		{Ticket: zendesk.Ticket{ID: 1, UpdatedAt: &recentTime}}, // Should include
+		{Ticket: zendesk.Ticket{ID: 2, UpdatedAt: &oldTime}},    // Should not include
+		{Ticket: zendesk.Ticket{ID: 3, UpdatedAt: &recentTime}}, // Should include
+		{Ticket: zendesk.Ticket{ID: 4, UpdatedAt: nil}},         // Should not include (nil)
 	}
 
 	result := FilterTicketsNeedingCommentCheck(tickets, lastPollTime)

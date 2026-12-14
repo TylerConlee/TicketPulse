@@ -1,11 +1,16 @@
 package services
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
+	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/TylerConlee/TicketPulse/db"
@@ -32,10 +37,18 @@ type ZendeskClient struct {
 	client     *zendesk.Client
 	httpClient *http.Client
 	Subdomain  string
-	Email      string
-	APIToken   string
-	DB         db.Database
+	// BaseURL is the API origin (https://{subdomain}.zendesk.com unless overridden).
+	BaseURL string
+	// Email and APIToken are only used by the legacy API-token auth mode.
+	Email    string
+	APIToken string
+	DB       db.Database
+	Settings ZendeskSettings
 
+	auth            ZendeskAuthenticator
+	authInTransport bool
+
+	cacheMu           sync.Mutex
 	requesterCache    map[int64]*User
 	organizationCache map[int64]*Organization
 }
@@ -66,9 +79,10 @@ type SatisfactionRating struct {
 
 // User represents a Zendesk user.
 type User struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
-	Role string `json:"role"`
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+	Role  string `json:"role"`
+	Email string `json:"email"`
 }
 
 // Organization represents a Zendesk organization.
@@ -96,41 +110,57 @@ func NewZendeskClient(db db.Database) (*ZendeskClient, error) {
 
 // NewZendeskClientWithHTTP initializes a new ZendeskClient with a custom HTTP client.
 // This is useful for testing with httptest.Server.
-func NewZendeskClientWithHTTP(db db.Database, httpClient *http.Client) (*ZendeskClient, error) {
-	subdomain, err := models.GetConfiguration(db, "zendesk_subdomain")
-	if err != nil || subdomain == "" {
-		return nil, fmt.Errorf("failed to retrieve Zendesk subdomain")
-	}
-	email, err := models.GetConfiguration(db, "zendesk_email")
-	if err != nil || email == "" {
-		return nil, fmt.Errorf("failed to retrieve Zendesk email")
-	}
-	apiToken, err := models.GetConfiguration(db, "zendesk_api_key")
-	if err != nil || apiToken == "" {
-		return nil, fmt.Errorf("failed to retrieve Zendesk API token")
-	}
+func NewZendeskClientWithHTTP(database db.Database, httpClient *http.Client) (*ZendeskClient, error) {
+	settings := LoadZendeskSettings(func(key string) (string, error) {
+		return models.GetConfiguration(database, key)
+	})
+	return NewZendeskClientFromSettings(settings, database, httpClient)
+}
 
-	client, err := zendesk.NewClient(nil)
+// NewZendeskClientWithConfig initializes a ZendeskClient using a ConfigCache instead of direct DB reads.
+func NewZendeskClientWithConfig(configCache *ConfigCache, httpClient *http.Client) (*ZendeskClient, error) {
+	return NewZendeskClientFromSettings(LoadZendeskSettings(configCache.Get), configCache.db, httpClient)
+}
+
+// NewZendeskClientFromSettings builds a client for already-resolved settings.
+func NewZendeskClientFromSettings(settings *ZendeskSettings, database db.Database, httpClient *http.Client) (*ZendeskClient, error) {
+	if err := settings.Validate(); err != nil {
+		return nil, err
+	}
+	if httpClient == nil {
+		httpClient = &http.Client{}
+	}
+	auth := settings.Authenticator(httpClient)
+	authed := newZendeskHTTPClient(httpClient, auth)
+
+	// The go-zendesk library adds no Authorization header when no credential is
+	// set; the auth transport supplies it (and refreshes OAuth tokens).
+	client, err := zendesk.NewClient(authed)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Zendesk client: %v", err)
 	}
-	client.SetSubdomain(subdomain)
-	client.SetCredential(zendesk.NewAPITokenCredential(email, apiToken))
+	if err := client.SetEndpointURL(settings.BaseURL() + "/api/v2"); err != nil {
+		return nil, fmt.Errorf("failed to set Zendesk endpoint: %v", err)
+	}
 
 	return &ZendeskClient{
 		client:            client,
-		httpClient:        httpClient,
-		Subdomain:         subdomain,
-		Email:             email,
-		APIToken:          apiToken,
-		DB:                db,
+		httpClient:        authed,
+		Subdomain:         settings.Subdomain,
+		BaseURL:           settings.BaseURL(),
+		Email:             settings.Email,
+		APIToken:          settings.APIToken,
+		DB:                database,
+		Settings:          *settings,
+		auth:              auth,
+		authInTransport:   true,
 		requesterCache:    make(map[int64]*User),
 		organizationCache: make(map[int64]*Organization),
 	}, nil
 }
 
 // NewZendeskClientForTesting creates a ZendeskClient for testing without database configuration.
-// It accepts the credentials directly and uses the provided HTTP client.
+// It accepts legacy credentials directly and uses the provided HTTP client.
 func NewZendeskClientForTesting(subdomain, email, apiToken string, httpClient *http.Client) *ZendeskClient {
 	return &ZendeskClient{
 		client:            nil,
@@ -144,40 +174,67 @@ func NewZendeskClientForTesting(subdomain, email, apiToken string, httpClient *h
 	}
 }
 
-// NewZendeskClientWithConfig initializes a ZendeskClient using a ConfigCache instead of direct DB reads.
-func NewZendeskClientWithConfig(configCache *ConfigCache, httpClient *http.Client) (*ZendeskClient, error) {
-	subdomain, err := configCache.Get("zendesk_subdomain")
-	if err != nil || subdomain == "" {
-		return nil, fmt.Errorf("failed to retrieve Zendesk subdomain")
+// apiURL returns the absolute URL for a Zendesk API path such as "/api/v2/tags".
+func (zc *ZendeskClient) apiURL(path string) string {
+	base := zc.BaseURL
+	if base == "" {
+		base = zendeskBaseURL(zc.Subdomain)
 	}
-	email, err := configCache.Get("zendesk_email")
-	if err != nil || email == "" {
-		return nil, fmt.Errorf("failed to retrieve Zendesk email")
-	}
-	apiToken, err := configCache.Get("zendesk_api_key")
-	if err != nil || apiToken == "" {
-		return nil, fmt.Errorf("failed to retrieve Zendesk API token")
-	}
-
-	client, err := zendesk.NewClient(nil)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create Zendesk client: %v", err)
-	}
-	client.SetSubdomain(subdomain)
-	client.SetCredential(zendesk.NewAPITokenCredential(email, apiToken))
-
-	return &ZendeskClient{
-		client:            client,
-		httpClient:        httpClient,
-		Subdomain:         subdomain,
-		Email:             email,
-		APIToken:          apiToken,
-		DB:                configCache.db,
-		requesterCache:    make(map[int64]*User),
-		organizationCache: make(map[int64]*Organization),
-	}, nil
+	return base + path
 }
 
+// do sends an authenticated request to Zendesk.
+func (zc *ZendeskClient) do(req *http.Request) (*http.Response, error) {
+	if !zc.authInTransport {
+		auth := zc.auth
+		if auth == nil {
+			auth = &APITokenAuth{Email: zc.Email, Token: zc.APIToken}
+		}
+		if err := auth.Apply(req.Context(), req); err != nil {
+			return nil, err
+		}
+	}
+	if zc.httpClient == nil {
+		zc.httpClient = &http.Client{Timeout: 60 * time.Second}
+	}
+	return zc.httpClient.Do(req)
+}
+
+// doBuffered sends an authenticated request and returns the response with its
+// body read into memory and the connection already released. Use it inside
+// pagination loops, where a deferred Body.Close would hold every page's
+// connection open until the whole loop finishes.
+func (zc *ZendeskClient) doBuffered(req *http.Request) (*http.Response, error) {
+	resp, err := zc.do(req)
+	if err != nil {
+		return nil, err
+	}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		return nil, err
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	return resp, nil
+}
+
+// getJSON performs an authenticated GET and decodes a 200 response into out.
+func (zc *ZendeskClient) getJSON(ctx context.Context, url string, out interface{}) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := zc.do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("zendesk returned status %s", resp.Status)
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
+}
 
 func processTickets(ctx context.Context, db db.Database, tickets []zendesk.Ticket, slaData map[int64]SLAInfo, sseServer *middlewares.SSEServer, slackService *SlackService, zc *ZendeskClient, pollingState *PollingState) {
 	userAlerts, err := models.GetAllTagAlerts(db)
@@ -191,44 +248,50 @@ func processTickets(ctx context.Context, db db.Database, tickets []zendesk.Ticke
 	tagIndex := buildTagIndex(userAlerts)
 	processedTickets := make(map[int64]bool)
 
-	for _, ticket := range tickets {
+	for idx := range tickets {
+		ticket := &tickets[idx]
 		if processedTickets[ticket.ID] {
 			logging.Debug(logging.AreaPolling, "Ticket #%d: skipping (already processed this cycle)", ticket.ID)
 			continue
 		}
 
 		matchedAlerts := matchAlertsForTicket(ticket, tagIndex)
-		for _, alert := range matchedAlerts {
-		switch alert.AlertType {
-		case AlertTypeNewTicket:
-			if isNewTicket(ticket) {
-				logging.Debug(logging.AreaPolling, "Ticket #%d: new_ticket -> sending alert", ticket.ID)
-				sendGenericAlert(ctx, db, alert, ticket, slaData, slackService, zc)
-			} else {
-				models.CreateSkippedAlert(ctx, db, models.SkippedAlert{
-					TicketID:   int64(ticket.ID),
-					UserID:     int64(alert.User.ID),
-					Tag:        alert.Tag,
-					AlertType:  alert.AlertType,
-					SkipReason: models.SkipReasonNewTicketOutsideWindow,
-				})
+		for i := range matchedAlerts {
+			alert := &matchedAlerts[i]
+			switch alert.AlertType {
+			case AlertTypeNewTicket:
+				if isNewTicket(ticket) {
+					logging.Debug(logging.AreaPolling, "Ticket #%d: new_ticket -> sending alert", ticket.ID)
+					sendGenericAlert(ctx, db, alert, ticket, slaData, slackService, zc)
+				} else {
+					if err := models.CreateSkippedAlert(ctx, db, &models.SkippedAlert{
+						TicketID:   int64(ticket.ID),
+						UserID:     int64(alert.User.ID),
+						Tag:        alert.Tag,
+						AlertType:  alert.AlertType,
+						SkipReason: models.SkipReasonNewTicketOutsideWindow,
+					}); err != nil {
+						log.Printf("Failed to record skipped alert: %v", err)
+					}
+				}
+			case AlertTypeTicketUpdate:
+				skipReason := shouldSendUpdateAlertWithReason(ticket, pollingState, zc)
+				if skipReason == "" {
+					sendGenericAlert(ctx, db, alert, ticket, slaData, slackService, zc)
+				} else {
+					if err := models.CreateSkippedAlert(ctx, db, &models.SkippedAlert{
+						TicketID:   int64(ticket.ID),
+						UserID:     int64(alert.User.ID),
+						Tag:        alert.Tag,
+						AlertType:  alert.AlertType,
+						SkipReason: skipReason,
+					}); err != nil {
+						log.Printf("Failed to record skipped alert: %v", err)
+					}
+				}
+			case AlertTypeSLABreach, AlertTypeSLAReply, AlertTypeSLAResolution:
+				handleSLAAlerts(ctx, db, alert, ticket, slaData, slackService, zc)
 			}
-		case AlertTypeTicketUpdate:
-			skipReason := shouldSendUpdateAlertWithReason(ticket, pollingState, zc)
-			if skipReason == "" {
-				sendGenericAlert(ctx, db, alert, ticket, slaData, slackService, zc)
-			} else {
-				models.CreateSkippedAlert(ctx, db, models.SkippedAlert{
-					TicketID:   int64(ticket.ID),
-					UserID:     int64(alert.User.ID),
-					Tag:        alert.Tag,
-					AlertType:  alert.AlertType,
-					SkipReason: skipReason,
-				})
-			}
-		case AlertTypeSLABreach, AlertTypeSLAReply, AlertTypeSLAResolution:
-			handleSLAAlerts(ctx, db, alert, ticket, slaData, slackService, zc)
-		}
 		}
 		processedTickets[ticket.ID] = true
 	}
@@ -238,8 +301,9 @@ func processTickets(ctx context.Context, db db.Database, tickets []zendesk.Ticke
 
 func buildTagIndex(userAlerts []models.TagAlert) map[string][]models.TagAlert {
 	tagIndex := make(map[string][]models.TagAlert)
-	for _, alert := range userAlerts {
-		tagIndex[alert.Tag] = append(tagIndex[alert.Tag], alert)
+	for i := range userAlerts {
+		alert := &userAlerts[i]
+		tagIndex[alert.Tag] = append(tagIndex[alert.Tag], *alert)
 		logging.Debug(logging.AreaTags, "  Tag index: tag=%q -> user=%d(%s) alertType=%s channel=%s",
 			alert.Tag, alert.User.ID, alert.User.Email, alert.AlertType, alert.SlackChannelID)
 	}
@@ -247,29 +311,44 @@ func buildTagIndex(userAlerts []models.TagAlert) map[string][]models.TagAlert {
 	return tagIndex
 }
 
-func matchAlertsForTicket(ticket zendesk.Ticket, tagIndex map[string][]models.TagAlert) []models.TagAlert {
-	var matched []models.TagAlert
+func matchAlertsForTicket(ticket *zendesk.Ticket, tagIndex map[string][]models.TagAlert) []models.TagAlert {
+	var candidates []models.TagAlert
+	seenTag := map[string]bool{}
 	for _, ticketTag := range ticket.Tags {
+		if seenTag[ticketTag] {
+			continue
+		}
+		seenTag[ticketTag] = true
 		if alerts, exists := tagIndex[ticketTag]; exists {
-			matched = append(matched, alerts...)
+			candidates = append(candidates, alerts...)
 		}
 	}
+	candidates = append(candidates, tagIndex[AnyTag]...)
+
+	var matched []models.TagAlert
+	for i := range candidates {
+		alert := &candidates[i]
+		conds := ParseRuleConditions(alert.Conditions)
+		if alert.Tag == AnyTag && conds.IsEmpty() {
+			continue // never fire on every ticket
+		}
+		if !conds.Matches(ticket) {
+			logging.Debug(logging.AreaTags, "Ticket #%d: rule %d (%s) conditions not met: %s", ticket.ID, alert.ID, alert.Tag, conds.Summary())
+			continue
+		}
+		matched = append(matched, *alert)
+	}
 	if len(matched) == 0 {
-		logging.Debug(logging.AreaTags, "Ticket #%d: no tag matches (ticket tags: %v)", ticket.ID, ticket.Tags)
+		logging.Debug(logging.AreaTags, "Ticket #%d: no rule matches (ticket tags: %v)", ticket.ID, ticket.Tags)
 	} else {
-		logging.Debug(logging.AreaTags, "Ticket #%d: matched %d alert configs via tags %v",
-			ticket.ID, len(matched), ticket.Tags)
+		logging.Debug(logging.AreaTags, "Ticket #%d: matched %d rules via tags %v", ticket.ID, len(matched), ticket.Tags)
 	}
 	return matched
 }
 
-func shouldSendUpdateAlert(ticket zendesk.Ticket, pollingState *PollingState, zc *ZendeskClient) bool {
-	return shouldSendUpdateAlertWithReason(ticket, pollingState, zc) == ""
-}
-
 // shouldSendUpdateAlertWithReason returns an empty string if the alert should
 // be sent, or a skip reason constant if it should be skipped.
-func shouldSendUpdateAlertWithReason(ticket zendesk.Ticket, pollingState *PollingState, zc *ZendeskClient) string {
+func shouldSendUpdateAlertWithReason(ticket *zendesk.Ticket, pollingState *PollingState, zc *ZendeskClient) string {
 	if !isUpdatedTicket(ticket, pollingState.lastPollTime) {
 		logging.Debug(logging.AreaPolling, "Ticket #%d: ticket_update -> not updated since lastPoll=%s",
 			ticket.ID, pollingState.lastPollTime.Format(time.RFC3339))
@@ -292,7 +371,7 @@ func shouldSendUpdateAlertWithReason(ticket zendesk.Ticket, pollingState *Pollin
 	return models.SkipReasonUpdateNoEndUserComment
 }
 
-func sendGenericAlert(ctx context.Context, database db.Database, alert models.TagAlert, ticket zendesk.Ticket, slaData map[int64]SLAInfo, slackService *SlackService, zc *ZendeskClient) {
+func sendGenericAlert(ctx context.Context, database db.Database, alert *models.TagAlert, ticket *zendesk.Ticket, slaData map[int64]SLAInfo, slackService *SlackService, zc *ZendeskClient) {
 	logAlert(alert, ticket, alert.AlertType)
 	timestamp := time.Now().Format("2006-01-02 15:04:05")
 	alertLog := models.AlertLog{
@@ -302,7 +381,9 @@ func sendGenericAlert(ctx context.Context, database db.Database, alert models.Ta
 		AlertType: alert.AlertType,
 		Timestamp: timestamp,
 	}
-	models.CreateAlertLog(ctx, database, alertLog)
+	if err := models.CreateAlertLog(ctx, database, alertLog); err != nil {
+		log.Printf("Failed to record alert log: %v", err)
+	}
 
 	slaInfo := slaData[ticket.ID]
 	logging.Debug(logging.AreaSlack, "Ticket #%d: sending Slack alert type=%s to channel=%s",
@@ -313,7 +394,7 @@ func sendGenericAlert(ctx context.Context, database db.Database, alert models.Ta
 	}
 }
 
-func handleSLAAlerts(ctx context.Context, database db.Database, alert models.TagAlert, ticket zendesk.Ticket, slaData map[int64]SLAInfo, slackService *SlackService, zc *ZendeskClient) {
+func handleSLAAlerts(ctx context.Context, database db.Database, alert *models.TagAlert, ticket *zendesk.Ticket, slaData map[int64]SLAInfo, slackService *SlackService, zc *ZendeskClient) {
 	logging.Debug(logging.AreaSLA, "Ticket #%d: processing SLA alert (user alertType=%s, user=%d(%s))",
 		ticket.ID, alert.AlertType, alert.User.ID, alert.User.Email)
 
@@ -326,7 +407,7 @@ func handleSLAAlerts(ctx context.Context, database db.Database, alert models.Tag
 	logging.Debug(logging.AreaSLA, "Ticket #%d: has %d SLA metrics to evaluate", ticket.ID, len(slaInfo.PolicyMetrics))
 
 	for i, metric := range slaInfo.PolicyMetrics {
-		label, color, metricType, matches := SlaConditionMatches(metric)
+		label, color, metricType, matches := SlaConditionMatches(&metric)
 		logging.Debug(logging.AreaSLA, "Ticket #%d: metric[%d] %q stage=%q -> matches=%v label=%q metricType=%q",
 			ticket.ID, i, metric.Metric, metric.Stage, matches, label, metricType)
 
@@ -335,14 +416,16 @@ func handleSLAAlerts(ctx context.Context, database db.Database, alert models.Tag
 			if metric.Stage == "active" {
 				skipReason = models.SkipReasonSLAMetricMismatch
 			}
-			models.CreateSkippedAlert(ctx, database, models.SkippedAlert{
+			if err := models.CreateSkippedAlert(ctx, database, &models.SkippedAlert{
 				TicketID:   int64(ticket.ID),
 				UserID:     int64(alert.User.ID),
 				Tag:        alert.Tag,
 				AlertType:  alert.AlertType,
 				SkipReason: skipReason,
 				MetricType: metric.Metric,
-			})
+			}); err != nil {
+				log.Printf("Failed to record skipped alert: %v", err)
+			}
 			continue
 		}
 
@@ -356,7 +439,7 @@ func handleSLAAlerts(ctx context.Context, database db.Database, alert models.Tag
 		if !useOldAlertType && alert.AlertType != alertType {
 			logging.Debug(logging.AreaSLA, "Ticket #%d: metric[%d] skipped: user wants %q but metric maps to %q",
 				ticket.ID, i, alert.AlertType, alertType)
-			models.CreateSkippedAlert(ctx, database, models.SkippedAlert{
+			if err := models.CreateSkippedAlert(ctx, database, &models.SkippedAlert{
 				TicketID:   int64(ticket.ID),
 				UserID:     int64(alert.User.ID),
 				Tag:        alert.Tag,
@@ -364,7 +447,9 @@ func handleSLAAlerts(ctx context.Context, database db.Database, alert models.Tag
 				SkipReason: models.SkipReasonSLAMetricMismatch,
 				MetricType: metricType,
 				Label:      label,
-			})
+			}); err != nil {
+				log.Printf("Failed to record skipped alert: %v", err)
+			}
 			continue
 		}
 
@@ -377,13 +462,15 @@ func handleSLAAlerts(ctx context.Context, database db.Database, alert models.Tag
 
 		logAlert(alert, ticket, alertType)
 		timestamp := time.Now().Format("2006-01-02 15:04:05")
-		models.CreateAlertLog(ctx, database, models.AlertLog{
+		if err := models.CreateAlertLog(ctx, database, models.AlertLog{
 			UserID:    int64(alert.User.ID),
 			TicketID:  int64(ticket.ID),
 			Tag:       alert.Tag,
 			AlertType: alertType,
 			Timestamp: timestamp,
-		})
+		}); err != nil {
+			log.Printf("Failed to record alert log: %v", err)
+		}
 
 		filteredSLAInfo := SLAInfo{PolicyMetrics: []SLAPolicyMetric{metric}}
 		logging.Debug(logging.AreaSlack, "Ticket #%d: sending Slack SLA alert to channel=%s type=%s label=%q",
@@ -406,7 +493,7 @@ func metricTypeToAlertType(metricType string) string {
 	}
 }
 
-func isDuplicateSLAAlert(ctx context.Context, database db.Database, alert models.TagAlert, ticket zendesk.Ticket, alertType, metricType, label string) bool {
+func isDuplicateSLAAlert(ctx context.Context, database db.Database, alert *models.TagAlert, ticket *zendesk.Ticket, alertType, metricType, label string) bool {
 	existingAlert, err := models.GetSLAAlertCache(ctx, database, int(alert.User.ID), int(ticket.ID), alertType, metricType)
 	if err != nil {
 		logging.Debug(logging.AreaCache, "Ticket #%d: no cache entry for user=%d type=%s metric=%s -> will alert",
@@ -417,7 +504,7 @@ func isDuplicateSLAAlert(ctx context.Context, database db.Database, alert models
 	if existingAlert.Label == label {
 		logging.Debug(logging.AreaCache, "Ticket #%d: cache hit, same label=%q -> SKIPPING (dedup)",
 			ticket.ID, label)
-		models.CreateSkippedAlert(ctx, database, models.SkippedAlert{
+		if err := models.CreateSkippedAlert(ctx, database, &models.SkippedAlert{
 			TicketID:   int64(ticket.ID),
 			UserID:     int64(alert.User.ID),
 			Tag:        alert.Tag,
@@ -425,17 +512,21 @@ func isDuplicateSLAAlert(ctx context.Context, database db.Database, alert models
 			SkipReason: models.SkipReasonSLADuplicate,
 			MetricType: metricType,
 			Label:      label,
-		})
+		}); err != nil {
+			log.Printf("Failed to record skipped alert: %v", err)
+		}
 		return true
 	}
 
 	logging.Debug(logging.AreaCache, "Ticket #%d: cache hit, label changed %q -> %q, clearing old entry",
 		ticket.ID, existingAlert.Label, label)
-	models.ClearSLAAlertCache(ctx, database, existingAlert.ID)
+	if err := models.ClearSLAAlertCache(ctx, database, existingAlert.ID); err != nil {
+		log.Printf("Failed to clear SLA alert cache: %v", err)
+	}
 	return false
 }
 
-func cacheSLAAlert(ctx context.Context, database db.Database, alert models.TagAlert, ticket zendesk.Ticket, alertType, metricType string, breachAt time.Time, label string) {
+func cacheSLAAlert(ctx context.Context, database db.Database, alert *models.TagAlert, ticket *zendesk.Ticket, alertType, metricType string, breachAt time.Time, label string) {
 	logEntry := models.SLAAlertCache{
 		UserID:     int64(alert.User.ID),
 		TicketID:   int64(ticket.ID),
@@ -444,7 +535,7 @@ func cacheSLAAlert(ctx context.Context, database db.Database, alert models.TagAl
 		BreachAt:   breachAt,
 		Label:      label,
 	}
-	if err := models.CreateSLAAlertCache(ctx, database, logEntry); err != nil {
+	if err := models.CreateSLAAlertCache(ctx, database, &logEntry); err != nil {
 		log.Printf("Failed to log SLA alert for Ticket #%d: %v", ticket.ID, err)
 	} else {
 		logging.Debug(logging.AreaCache, "Ticket #%d: created cache entry for user=%d type=%s metric=%s label=%q",
@@ -452,14 +543,13 @@ func cacheSLAAlert(ctx context.Context, database db.Database, alert models.TagAl
 	}
 }
 
-// MaxBreachAge is the maximum age of a breached SLA before we stop alerting on it.
-// This prevents a flood of notifications when the app first starts or when
-// tickets have long-standing breaches. Set to 24 hours to cover a full business day.
+// MaxBreachAge is the default maximum age of a breached SLA before we stop alerting
+// on it. The effective value is configurable (see SLAThresholdConfig).
 const MaxBreachAge = 24 * time.Hour
 
 // SlaConditionMatches checks if the SLA condition matches the threshold for sending alerts.
 // Returns: label, color, metricType, shouldAlert
-func SlaConditionMatches(metric SLAPolicyMetric) (string, string, string, bool) {
+func SlaConditionMatches(metric *SLAPolicyMetric) (string, string, string, bool) {
 	logging.Debug(logging.AreaSLA, "SlaConditionMatches: evaluating metric=%q stage=%q breach_at=%s",
 		metric.Metric, metric.Stage, metric.BreachAt.Format(time.RFC3339))
 
@@ -486,32 +576,20 @@ func SlaConditionMatches(metric SLAPolicyMetric) (string, string, string, bool) 
 	timeRemaining := time.Until(metric.BreachAt)
 	logging.Debug(logging.AreaSLA, "SlaConditionMatches: metricType=%s timeRemaining=%s", metricType, timeRemaining.Round(time.Second))
 
+	thresholds := ActiveSLAThresholds()
 	if timeRemaining < 0 {
 		timeSinceBreach := -timeRemaining
-		if timeSinceBreach > MaxBreachAge {
+		if timeSinceBreach > thresholds.MaxBreachAge {
 			logging.Debug(logging.AreaSLA, "SlaConditionMatches: REJECTED - breached %s ago, exceeds MaxBreachAge=%s",
-				timeSinceBreach.Round(time.Second), MaxBreachAge)
+				timeSinceBreach.Round(time.Second), thresholds.MaxBreachAge)
 			return "", "", "", false
 		}
 		logging.Debug(logging.AreaSLA, "SlaConditionMatches: MATCHED - BREACHED %s ago (within MaxBreachAge)", timeSinceBreach.Round(time.Second))
 		return "BREACHED", "#FF0000", metricType, true
 	}
-	switch {
-	case timeRemaining <= 3*time.Hour && timeRemaining > 2*time.Hour:
-		logging.Debug(logging.AreaSLA, "SlaConditionMatches: MATCHED - less than 3 hours remaining (%s)", timeRemaining.Round(time.Second))
-		return "Less than 3 hours remaining", "#3498DB", metricType, true
-	case timeRemaining <= 2*time.Hour && timeRemaining > 1*time.Hour:
-		logging.Debug(logging.AreaSLA, "SlaConditionMatches: MATCHED - less than 2 hours remaining (%s)", timeRemaining.Round(time.Second))
-		return "Less than 2 hours remaining", "#F1C40F", metricType, true
-	case timeRemaining <= 1*time.Hour && timeRemaining > 30*time.Minute:
-		logging.Debug(logging.AreaSLA, "SlaConditionMatches: MATCHED - less than 1 hour remaining (%s)", timeRemaining.Round(time.Second))
-		return "Less than 1 hour remaining", "#FFA500", metricType, true
-	case timeRemaining <= 30*time.Minute && timeRemaining > 15*time.Minute:
-		logging.Debug(logging.AreaSLA, "SlaConditionMatches: MATCHED - less than 30 minutes remaining (%s)", timeRemaining.Round(time.Second))
-		return "Less than 30 minutes remaining", "#FF8C00", metricType, true
-	case timeRemaining <= 15*time.Minute:
-		logging.Debug(logging.AreaSLA, "SlaConditionMatches: MATCHED - less than 15 minutes remaining (%s)", timeRemaining.Round(time.Second))
-		return "Less than 15 minutes remaining", "#FF0000", metricType, true
+	if tier, ok := thresholds.Match(timeRemaining); ok {
+		logging.Debug(logging.AreaSLA, "SlaConditionMatches: MATCHED - %s (%s)", tier.Label, timeRemaining.Round(time.Second))
+		return tier.Label, tier.Color, metricType, true
 	}
 	logging.Debug(logging.AreaSLA, "SlaConditionMatches: REJECTED - %s remaining, outside all alert thresholds", timeRemaining.Round(time.Second))
 	return "", "", "", false
@@ -528,19 +606,19 @@ func tagMatches(alertTag string, ticketTags []string) bool {
 }
 
 // Helper function to determine if a ticket is new.
-func isNewTicket(ticket zendesk.Ticket) bool {
+func isNewTicket(ticket *zendesk.Ticket) bool {
 	// Check if ticket was created in the last 5 minutes
 	threshold := time.Now().Add(-5 * time.Minute)
 	return ticket.CreatedAt.After(threshold)
 }
 
 // Helper function to determine if a ticket is updated.
-func isUpdatedTicket(ticket zendesk.Ticket, lastPollTime time.Time) bool {
+func isUpdatedTicket(ticket *zendesk.Ticket, lastPollTime time.Time) bool {
 	return ticket.UpdatedAt.After(lastPollTime)
 }
 
 // Log the alert.
-func logAlert(alert models.TagAlert, ticket zendesk.Ticket, alertType string) {
+func logAlert(alert *models.TagAlert, ticket *zendesk.Ticket, alertType string) {
 	log.Printf("ALERT: [%s] Ticket #%d (Title: '%s') triggered an alert for tag '%s'\n",
 		alertType, ticket.ID, ticket.Subject, alert.Tag)
 }
@@ -549,24 +627,26 @@ func logAlert(alert models.TagAlert, ticket zendesk.Ticket, alertType string) {
 // Results are cached for the lifetime of the ZendeskClient to avoid redundant API calls
 // within a single polling cycle.
 func (zc *ZendeskClient) GetRequesterByID(userID int64) (*User, error) {
-	if cached, ok := zc.requesterCache[userID]; ok {
+	zc.cacheMu.Lock()
+	cached, ok := zc.requesterCache[userID]
+	zc.cacheMu.Unlock()
+	if ok {
 		return cached, nil
 	}
 
-	endpoint := fmt.Sprintf("https://%s.zendesk.com/api/v2/users/%d.json", zc.Subdomain, userID)
+	endpoint := zc.apiURL(fmt.Sprintf("/api/v2/users/%d.json", userID))
 
 	req, err := http.NewRequest("GET", endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.SetBasicAuth(zc.Email+"/token", zc.APIToken)
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := zc.httpClient.Do(req)
+	resp, err := zc.do(req)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("zendesk returned status %s", resp.Status)
@@ -579,31 +659,38 @@ func (zc *ZendeskClient) GetRequesterByID(userID int64) (*User, error) {
 		return nil, err
 	}
 
+	zc.cacheMu.Lock()
+	if zc.requesterCache == nil {
+		zc.requesterCache = make(map[int64]*User)
+	}
 	zc.requesterCache[userID] = &result.User
+	zc.cacheMu.Unlock()
 	return &result.User, nil
 }
 
 // GetOrganizationByID retrieves an organization from Zendesk based on its ID.
 // Results are cached for the lifetime of the ZendeskClient.
 func (zc *ZendeskClient) GetOrganizationByID(organizationID int64) (*Organization, error) {
-	if cached, ok := zc.organizationCache[organizationID]; ok {
-		return cached, nil
+	zc.cacheMu.Lock()
+	cachedOrg, ok := zc.organizationCache[organizationID]
+	zc.cacheMu.Unlock()
+	if ok {
+		return cachedOrg, nil
 	}
 
-	endpoint := fmt.Sprintf("https://%s.zendesk.com/api/v2/organizations/%d.json", zc.Subdomain, organizationID)
+	endpoint := zc.apiURL(fmt.Sprintf("/api/v2/organizations/%d.json", organizationID))
 
 	req, err := http.NewRequest("GET", endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.SetBasicAuth(zc.Email+"/token", zc.APIToken)
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := zc.httpClient.Do(req)
+	resp, err := zc.do(req)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("zendesk returned status %s", resp.Status)
@@ -616,7 +703,12 @@ func (zc *ZendeskClient) GetOrganizationByID(organizationID int64) (*Organizatio
 		return nil, err
 	}
 
+	zc.cacheMu.Lock()
+	if zc.organizationCache == nil {
+		zc.organizationCache = make(map[int64]*Organization)
+	}
 	zc.organizationCache[organizationID] = &result.Organization
+	zc.cacheMu.Unlock()
 	return &result.Organization, nil
 }
 
@@ -677,21 +769,19 @@ func (zc *ZendeskClient) GetLastPublicCommentTime(ticketID int64) (time.Time, bo
 // It paginates through all results and returns deduplicated tag names.
 func (zc *ZendeskClient) ListAllTags() ([]string, error) {
 	var allTags []string
-	nextPage := fmt.Sprintf("https://%s.zendesk.com/api/v2/tags?page[size]=100", zc.Subdomain)
+	nextPage := zc.apiURL("/api/v2/tags?page[size]=100")
 
 	for nextPage != "" {
 		req, err := http.NewRequest("GET", nextPage, nil)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create request: %w", err)
 		}
-		req.SetBasicAuth(zc.Email+"/token", zc.APIToken)
 		req.Header.Set("Content-Type", "application/json")
 
-		resp, err := zc.httpClient.Do(req)
+		resp, err := zc.doBuffered(req)
 		if err != nil {
 			return nil, fmt.Errorf("failed to fetch tags: %w", err)
 		}
-		defer resp.Body.Close()
 
 		if resp.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("zendesk tags API returned status %s", resp.Status)
@@ -722,7 +812,7 @@ func (zc *ZendeskClient) ListAllTags() ([]string, error) {
 }
 
 // GetSLALabel returns a formatted SLA label for a ticket
-func GetSLALabel(ticket zendesk.Ticket, slaData map[int64]SLAInfo) string {
+func GetSLALabel(ticket *zendesk.Ticket, slaData map[int64]SLAInfo) string {
 	slaInfo, exists := slaData[ticket.ID]
 	if !exists || len(slaInfo.PolicyMetrics) == 0 {
 		return "No SLA"
@@ -753,4 +843,56 @@ func (zc *ZendeskClient) AddInternalNote(ticketID int64, body string) error {
 	}
 	logging.Debug(logging.AreaZendesk, "AddInternalNote: added note to ticket=%d", ticketID)
 	return nil
+}
+
+// ShowManyUsers fetches up to 100 users per request.
+func (zc *ZendeskClient) ShowManyUsers(ctx context.Context, ids []int64) map[int64]*User {
+	out := map[int64]*User{}
+	for start := 0; start < len(ids); start += 100 {
+		end := start + 100
+		if end > len(ids) {
+			end = len(ids)
+		}
+		var res struct {
+			Users []User `json:"users"`
+		}
+		if err := zc.getJSON(ctx, zc.apiURL("/api/v2/users/show_many.json?ids="+joinIDs(ids[start:end])), &res); err != nil {
+			logging.Debug(logging.AreaZendesk, "ShowManyUsers failed: %v", err)
+			continue
+		}
+		for i := range res.Users {
+			out[res.Users[i].ID] = &res.Users[i]
+		}
+	}
+	return out
+}
+
+// ShowManyOrganizations fetches up to 100 organizations per request.
+func (zc *ZendeskClient) ShowManyOrganizations(ctx context.Context, ids []int64) map[int64]*Organization {
+	out := map[int64]*Organization{}
+	for start := 0; start < len(ids); start += 100 {
+		end := start + 100
+		if end > len(ids) {
+			end = len(ids)
+		}
+		var res struct {
+			Organizations []Organization `json:"organizations"`
+		}
+		if err := zc.getJSON(ctx, zc.apiURL("/api/v2/organizations/show_many.json?ids="+joinIDs(ids[start:end])), &res); err != nil {
+			logging.Debug(logging.AreaZendesk, "ShowManyOrganizations failed: %v", err)
+			continue
+		}
+		for i := range res.Organizations {
+			out[res.Organizations[i].ID] = &res.Organizations[i]
+		}
+	}
+	return out
+}
+
+func joinIDs(ids []int64) string {
+	parts := make([]string, len(ids))
+	for i, id := range ids {
+		parts[i] = strconv.FormatInt(id, 10)
+	}
+	return strings.Join(parts, ",")
 }

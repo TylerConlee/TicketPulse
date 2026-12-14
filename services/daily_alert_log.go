@@ -15,11 +15,11 @@ import (
 
 var skipReasonLabels = map[string]string{
 	models.SkipReasonSLADuplicate:           "SLA Alerts Already Received (Deduplicated)",
-	models.SkipReasonNewTicketOutsideWindow:  "New Ticket Alerts Skipped (Outside Window)",
-	models.SkipReasonUpdateNoEndUserComment:  "Update Alerts Skipped (No End-User Comment)",
-	models.SkipReasonUpdateNotModified:       "Update Alerts Skipped (Not Modified)",
-	models.SkipReasonSLAMetricMismatch:       "SLA Alerts Skipped (Metric Mismatch)",
-	models.SkipReasonSLAStageInactive:        "SLA Alerts Skipped (Inactive Stage)",
+	models.SkipReasonNewTicketOutsideWindow: "New Ticket Alerts Skipped (Outside Window)",
+	models.SkipReasonUpdateNoEndUserComment: "Update Alerts Skipped (No End-User Comment)",
+	models.SkipReasonUpdateNotModified:      "Update Alerts Skipped (Not Modified)",
+	models.SkipReasonSLAMetricMismatch:      "SLA Alerts Skipped (Metric Mismatch)",
+	models.SkipReasonSLAStageInactive:       "SLA Alerts Skipped (Inactive Stage)",
 }
 
 func sendDailyAlertLog(ctx context.Context, database db.Database, slackService *SlackService, configCache *ConfigCache) error {
@@ -104,11 +104,10 @@ func buildDailyAlertLogBlocks(summary *models.DailyAlertSummary, dateStr, zendes
 		summaryText += "\n*Trend:* No alerts on previous day"
 	}
 
-	blocks = append(blocks, slack.NewSectionBlock(
-		slack.NewTextBlockObject("mrkdwn", summaryText, false, false), nil, nil,
-	))
-
-	blocks = append(blocks, slack.NewDividerBlock())
+	blocks = append(blocks,
+		slack.NewSectionBlock(slack.NewTextBlockObject("mrkdwn", summaryText, false, false), nil, nil),
+		slack.NewDividerBlock(),
+	)
 
 	// By Type
 	if len(summary.ByType) > 0 {
@@ -169,11 +168,10 @@ func buildDailyAlertLogBlocks(summary *models.DailyAlertSummary, dateStr, zendes
 		"*Acknowledgment Stats*\n  Acknowledged: %d / %d (%.0f%%)\n  Avg time to acknowledge: %s",
 		summary.Acknowledgments.TotalAcknowledged, summary.TotalAlerts, ackPct, avgAckStr,
 	)
-	blocks = append(blocks, slack.NewSectionBlock(
-		slack.NewTextBlockObject("mrkdwn", ackText, false, false), nil, nil,
-	))
-
-	blocks = append(blocks, slack.NewDividerBlock())
+	blocks = append(blocks,
+		slack.NewSectionBlock(slack.NewTextBlockObject("mrkdwn", ackText, false, false), nil, nil),
+		slack.NewDividerBlock(),
+	)
 
 	// Skipped alerts by reason
 	for _, sg := range summary.Skipped {

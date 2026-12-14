@@ -13,6 +13,9 @@ eventSource.onmessage = function(event) {
     showToast(message);
   } else if (typeof message === "object" && message.event === "connection-status") {
     handleConnectionStatus(message.data);
+  } else if (typeof message === "object" && message.event) {
+    // Other named events (e.g. "board-update") are re-dispatched for page scripts.
+    document.dispatchEvent(new CustomEvent("tp:" + message.event, { detail: message.data || null }));
   }
 };
 

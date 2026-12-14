@@ -95,23 +95,45 @@
       </div>
     </div>
 
+    <!-- SLA thresholds -->
+    <div id="sla-thresholds" class="bg-white rounded-xl border border-gray-200 shadow-sm">
+      <div class="px-6 py-4 border-b border-gray-100">
+        <h3 class="text-sm font-semibold text-gray-900">SLA alert thresholds</h3>
+        <p class="text-xs text-gray-500 mt-1">A ticket alerts once as it crosses into each threshold, then again if it breaches.</p>
+      </div>
+      <div class="p-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label for="sla_tiers" class="block text-sm font-medium text-gray-700 mb-1">Time remaining</label>
+          <input type="text" name="sla_tiers" id="sla_tiers" value="{{.SLATiers}}" placeholder="180, 120, 60, 30, 15" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-mono focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none">
+          <p class="mt-1 text-xs text-gray-500">Minutes, or durations like 4h, 90m. Up to 7.</p>
+        </div>
+        <div>
+          <label for="sla_max_breach_age" class="block text-sm font-medium text-gray-700 mb-1">Stop alerting on breaches older than (hours)</label>
+          <input type="number" min="0" max="720" name="sla_max_breach_age" id="sla_max_breach_age" value="{{.SLAMaxBreachAge}}" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none">
+          <p class="mt-1 text-xs text-gray-500">Prevents a flood of alerts for long-standing breaches.</p>
+        </div>
+      </div>
+    </div>
+
     <!-- Zendesk Configuration -->
     <div class="bg-white rounded-xl border border-gray-200 shadow-sm">
       <div class="px-6 py-4 border-b border-gray-100">
         <h3 class="text-sm font-semibold text-gray-900">Zendesk Configuration</h3>
       </div>
-      <div class="p-6 space-y-4">
-        <div>
-          <label for="zendesk_api_key" class="block text-sm font-medium text-gray-700 mb-1">API Key</label>
-          <input type="password" name="zendesk_api_key" id="zendesk_api_key" value="" placeholder="{{if .Configs.zendesk_api_key}}Value is set (leave blank to keep){{else}}Enter API key{{end}}" autocomplete="off" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-mono focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none">
+      <div class="p-6" id="zendesk-config">
+        {{template "zendesk_auth_fields" .}}
+        <div class="mt-4">
+          <button type="button" id="testZendeskBtn" class="inline-flex items-center gap-2 px-4 py-2 border border-gray-300 text-sm font-medium rounded-lg text-gray-700 bg-white hover:bg-gray-50 transition-colors">Test connection</button>
+          <span id="zendesk-test-result" class="ml-3 text-sm"></span>
         </div>
-        <div>
-          <label for="zendesk_subdomain" class="block text-sm font-medium text-gray-700 mb-1">Subdomain</label>
-          <input type="text" name="zendesk_subdomain" id="zendesk_subdomain" value="{{.Configs.zendesk_subdomain}}" placeholder="yourcompany" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none">
-        </div>
-        <div>
-          <label for="zendesk_email" class="block text-sm font-medium text-gray-700 mb-1">Admin Email</label>
-          <input type="email" name="zendesk_email" id="zendesk_email" value="{{.Configs.zendesk_email}}" placeholder="admin@yourcompany.com" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none">
+        <div class="mt-6 pt-5 border-t border-gray-100">
+          <h4 class="text-sm font-semibold text-gray-900">Sign in with Zendesk</h4>
+          <p class="text-xs text-gray-500 mt-1">Uses the same OAuth client. Allow the <strong>Authorization code</strong> grant on it and add the redirect URL <code class="font-mono">{{.ZendeskLoginRedirect}}</code>. Only Zendesk agents and admins can sign in.</p>
+          <label class="mt-3 flex items-center gap-2 text-sm text-gray-700">
+            <input type="hidden" name="zendesk_login_auto_provision" value="false">
+            <input type="checkbox" name="zendesk_login_auto_provision" value="true" {{if eq .Configs.zendesk_login_auto_provision "true"}}checked{{end}} class="rounded border-gray-300">
+            Create TicketPulse accounts automatically for Zendesk agents who sign in
+          </label>
         </div>
       </div>
     </div>
@@ -122,6 +144,31 @@
   </div>
 </form>
 
+<script nonce="{{.CSPNonce}}">
+(function () {
+  var btn = document.getElementById('testZendeskBtn');
+  if (!btn) return;
+  btn.addEventListener('click', function () {
+    var result = document.getElementById('zendesk-test-result');
+    result.textContent = 'Testing...';
+    result.className = 'ml-3 text-sm text-gray-500';
+    var form = btn.closest('form');
+    var tokenInput = form.querySelector('input[name="gorilla.csrf.Token"]');
+    fetch('/setup/test-zendesk', {
+      method: 'POST',
+      headers: { 'X-CSRF-Token': tokenInput ? tokenInput.value : '' },
+      credentials: 'same-origin',
+      body: new FormData(form)
+    }).then(function (r) { return r.json(); }).then(function (data) {
+      result.textContent = data.success ? data.message : (data.error || 'Unknown error');
+      result.className = 'ml-3 text-sm font-medium ' + (data.success ? 'text-green-600' : 'text-red-600');
+    }).catch(function (err) {
+      result.textContent = 'Connection test failed: ' + err.message;
+      result.className = 'ml-3 text-sm font-medium text-red-600';
+    });
+  });
+})();
+</script>
 <script nonce="{{.CSPNonce}}">
 var slackChannels = [{{range $i, $ch := .SlackChannels}}{{if $i}},{{end}}{"id":"{{$ch.ID}}","name":"{{$ch.Name}}"}{{end}}];
 

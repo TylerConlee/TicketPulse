@@ -22,7 +22,7 @@ type SLAAlertCache struct {
 }
 
 // CreateSLAAlertCache inserts a new entry into the sla_alert_cache table.
-func CreateSLAAlertCache(ctx context.Context, db db.Database, cacheEntry SLAAlertCache) error {
+func CreateSLAAlertCache(ctx context.Context, db db.Database, cacheEntry *SLAAlertCache) error {
 	logging.Debug(logging.AreaCache, "CreateSLAAlertCache: inserting user=%d ticket=%d alertType=%s metricType=%s label=%q breach_at=%s",
 		cacheEntry.UserID, cacheEntry.TicketID, cacheEntry.AlertType, cacheEntry.MetricType, cacheEntry.Label, cacheEntry.BreachAt.Format(time.RFC3339))
 
@@ -178,7 +178,7 @@ func ClearAndReplaceCachedTags(db db.Database, tags []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to begin transaction: %w", err)
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	if _, err := tx.Exec("DELETE FROM zendesk_tag_cache"); err != nil {
 		return fmt.Errorf("failed to clear tag cache: %w", err)
@@ -206,7 +206,7 @@ func GetCachedTags(db db.Database) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to query cached tags: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var tags []string
 	for rows.Next() {
@@ -254,10 +254,10 @@ func GetTagAlertCountByUser(db db.Database, userID int) (int, error) {
 
 // AlertHistoryStats holds aggregate statistics for alert history.
 type AlertHistoryStats struct {
-	TotalAlerts  int
-	AlertsToday  int
-	TopTags      []TagCount
-	TopTypes     []TypeCount
+	TotalAlerts int
+	AlertsToday int
+	TopTags     []TagCount
+	TopTypes    []TypeCount
 }
 
 type TagCount struct {
@@ -274,27 +274,35 @@ type TypeCount struct {
 func GetAlertHistoryStats(db db.Database, userID int) (AlertHistoryStats, error) {
 	var stats AlertHistoryStats
 
-	db.QueryRow("SELECT COUNT(*) FROM alert_logs WHERE user_id = ?", userID).Scan(&stats.TotalAlerts)
+	if err := db.QueryRow("SELECT COUNT(*) FROM alert_logs WHERE user_id = ?", userID).Scan(&stats.TotalAlerts); err != nil {
+		return stats, err
+	}
 
 	today := time.Now().Format("2006-01-02")
-	db.QueryRow("SELECT COUNT(*) FROM alert_logs WHERE user_id = ? AND timestamp LIKE ?", userID, today+"%").Scan(&stats.AlertsToday)
+	if err := db.QueryRow("SELECT COUNT(*) FROM alert_logs WHERE user_id = ? AND timestamp LIKE ?", userID, today+"%").Scan(&stats.AlertsToday); err != nil {
+		return stats, err
+	}
 
 	tagRows, err := db.Query("SELECT tag, COUNT(*) as cnt FROM alert_logs WHERE user_id = ? GROUP BY tag ORDER BY cnt DESC LIMIT 5", userID)
 	if err == nil {
-		defer tagRows.Close()
+		defer func() { _ = tagRows.Close() }()
 		for tagRows.Next() {
 			var tc TagCount
-			tagRows.Scan(&tc.Tag, &tc.Count)
+			if err := tagRows.Scan(&tc.Tag, &tc.Count); err != nil {
+				return stats, err
+			}
 			stats.TopTags = append(stats.TopTags, tc)
 		}
 	}
 
 	typeRows, err := db.Query("SELECT alert_type, COUNT(*) as cnt FROM alert_logs WHERE user_id = ? GROUP BY alert_type ORDER BY cnt DESC LIMIT 5", userID)
 	if err == nil {
-		defer typeRows.Close()
+		defer func() { _ = typeRows.Close() }()
 		for typeRows.Next() {
 			var tc TypeCount
-			typeRows.Scan(&tc.AlertType, &tc.Count)
+			if err := typeRows.Scan(&tc.AlertType, &tc.Count); err != nil {
+				return stats, err
+			}
 			stats.TopTypes = append(stats.TopTypes, tc)
 		}
 	}
@@ -305,7 +313,9 @@ func GetAlertHistoryStats(db db.Database, userID int) (AlertHistoryStats, error)
 // GetAlertHistoryPaginated returns paginated alert log entries for a user.
 func GetAlertHistoryPaginated(db db.Database, userID, limit, offset int) ([]AlertLog, int, error) {
 	var total int
-	db.QueryRow("SELECT COUNT(*) FROM alert_logs WHERE user_id = ?", userID).Scan(&total)
+	if err := db.QueryRow("SELECT COUNT(*) FROM alert_logs WHERE user_id = ?", userID).Scan(&total); err != nil {
+		return nil, 0, err
+	}
 
 	rows, err := db.Query(
 		"SELECT id, user_id, ticket_id, tag, alert_type, timestamp FROM alert_logs WHERE user_id = ? ORDER BY timestamp DESC LIMIT ? OFFSET ?",
@@ -314,7 +324,7 @@ func GetAlertHistoryPaginated(db db.Database, userID, limit, offset int) ([]Aler
 	if err != nil {
 		return nil, 0, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var logs []AlertLog
 	for rows.Next() {
@@ -330,7 +340,7 @@ func GetAlertHistoryPaginated(db db.Database, userID, limit, offset int) ([]Aler
 // --- Skipped Alerts ---
 
 const (
-	SkipReasonSLADuplicate          = "sla_duplicate"
+	SkipReasonSLADuplicate           = "sla_duplicate"
 	SkipReasonNewTicketOutsideWindow = "new_ticket_outside_window"
 	SkipReasonUpdateNoEndUserComment = "update_no_end_user_comment"
 	SkipReasonUpdateNotModified      = "update_not_modified"
@@ -350,7 +360,7 @@ type SkippedAlert struct {
 	CreatedAt  string `db:"created_at"`
 }
 
-func CreateSkippedAlert(ctx context.Context, db db.Database, entry SkippedAlert) error {
+func CreateSkippedAlert(ctx context.Context, db db.Database, entry *SkippedAlert) error {
 	query := `INSERT INTO skipped_alerts (ticket_id, user_id, tag, alert_type, skip_reason, metric_type, label) VALUES (?, ?, ?, ?, ?, ?, ?)`
 	_, err := db.ExecContext(ctx, query, entry.TicketID, entry.UserID, entry.Tag, entry.AlertType, entry.SkipReason, entry.MetricType, entry.Label)
 	if err != nil {
@@ -441,13 +451,13 @@ type DailyAckStats struct {
 }
 
 type DailyAlertSummary struct {
-	TotalAlerts    int
-	PreviousDay    int
-	ByType         []DailyAlertTypeCount
-	ByChannel      []DailyAlertChannelCount
-	ByTag          []DailyAlertTagCount
-	TopTickets     []DailyTopTicket
-	Skipped        []DailySkippedGroup
+	TotalAlerts     int
+	PreviousDay     int
+	ByType          []DailyAlertTypeCount
+	ByChannel       []DailyAlertChannelCount
+	ByTag           []DailyAlertTagCount
+	TopTickets      []DailyTopTicket
+	Skipped         []DailySkippedGroup
 	Acknowledgments DailyAckStats
 }
 
@@ -455,15 +465,19 @@ func GetDailyAlertSummary(ctx context.Context, database db.Database, date string
 	summary := &DailyAlertSummary{}
 	datePrefix := date + "%"
 
-	database.QueryRowContext(ctx,
-		"SELECT COUNT(*) FROM alert_logs WHERE timestamp LIKE ?", datePrefix).Scan(&summary.TotalAlerts)
+	if err := database.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM alert_logs WHERE timestamp LIKE ?", datePrefix).Scan(&summary.TotalAlerts); err != nil {
+		return nil, err
+	}
 
 	// Previous day count for trend
 	prev, err := time.Parse("2006-01-02", date)
 	if err == nil {
 		prevDate := prev.AddDate(0, 0, -1).Format("2006-01-02")
-		database.QueryRowContext(ctx,
-			"SELECT COUNT(*) FROM alert_logs WHERE timestamp LIKE ?", prevDate+"%").Scan(&summary.PreviousDay)
+		if err := database.QueryRowContext(ctx,
+			"SELECT COUNT(*) FROM alert_logs WHERE timestamp LIKE ?", prevDate+"%").Scan(&summary.PreviousDay); err != nil {
+			return nil, err
+		}
 	}
 
 	// By type
@@ -472,10 +486,12 @@ func GetDailyAlertSummary(ctx context.Context, database db.Database, date string
 	if err == nil {
 		for typeRows.Next() {
 			var tc DailyAlertTypeCount
-			typeRows.Scan(&tc.AlertType, &tc.Count)
+			if err := typeRows.Scan(&tc.AlertType, &tc.Count); err != nil {
+				return nil, err
+			}
 			summary.ByType = append(summary.ByType, tc)
 		}
-		typeRows.Close()
+		_ = typeRows.Close()
 	}
 
 	// By channel (join with user_tag_alerts for channel name)
@@ -488,10 +504,12 @@ func GetDailyAlertSummary(ctx context.Context, database db.Database, date string
 	if err == nil {
 		for channelRows.Next() {
 			var cc DailyAlertChannelCount
-			channelRows.Scan(&cc.ChannelName, &cc.Count)
+			if err := channelRows.Scan(&cc.ChannelName, &cc.Count); err != nil {
+				return nil, err
+			}
 			summary.ByChannel = append(summary.ByChannel, cc)
 		}
-		channelRows.Close()
+		_ = channelRows.Close()
 	}
 
 	// By tag
@@ -500,10 +518,12 @@ func GetDailyAlertSummary(ctx context.Context, database db.Database, date string
 	if err == nil {
 		for tagRows.Next() {
 			var tc DailyAlertTagCount
-			tagRows.Scan(&tc.Tag, &tc.Count)
+			if err := tagRows.Scan(&tc.Tag, &tc.Count); err != nil {
+				return nil, err
+			}
 			summary.ByTag = append(summary.ByTag, tc)
 		}
-		tagRows.Close()
+		_ = tagRows.Close()
 	}
 
 	// Top tickets
@@ -512,10 +532,12 @@ func GetDailyAlertSummary(ctx context.Context, database db.Database, date string
 	if err == nil {
 		for ticketRows.Next() {
 			var tt DailyTopTicket
-			ticketRows.Scan(&tt.TicketID, &tt.Count)
+			if err := ticketRows.Scan(&tt.TicketID, &tt.Count); err != nil {
+				return nil, err
+			}
 			summary.TopTickets = append(summary.TopTickets, tt)
 		}
-		ticketRows.Close()
+		_ = ticketRows.Close()
 	}
 
 	// Skipped alerts grouped by reason
@@ -525,10 +547,12 @@ func GetDailyAlertSummary(ctx context.Context, database db.Database, date string
 	if err == nil {
 		for skipRows.Next() {
 			var sg DailySkippedGroup
-			skipRows.Scan(&sg.SkipReason, &sg.Count)
+			if err := skipRows.Scan(&sg.SkipReason, &sg.Count); err != nil {
+				return nil, err
+			}
 			summary.Skipped = append(summary.Skipped, sg)
 		}
-		skipRows.Close()
+		_ = skipRows.Close()
 	}
 
 	// Fill in ticket IDs and labels for each skip reason
@@ -541,27 +565,33 @@ func GetDailyAlertSummary(ctx context.Context, database db.Database, date string
 			for detailRows.Next() {
 				var tid int64
 				var label string
-				detailRows.Scan(&tid, &label)
+				if err := detailRows.Scan(&tid, &label); err != nil {
+					return nil, err
+				}
 				summary.Skipped[i].TicketIDs = append(summary.Skipped[i].TicketIDs, tid)
 				if label != "" {
 					summary.Skipped[i].Labels = append(summary.Skipped[i].Labels, label)
 				}
 			}
-			detailRows.Close()
+			_ = detailRows.Close()
 		}
 	}
 
 	// Acknowledgment stats
-	database.QueryRowContext(ctx,
-		"SELECT COUNT(*) FROM acknowledgment_logs WHERE acknowledged_at LIKE ?", datePrefix).Scan(&summary.Acknowledgments.TotalAcknowledged)
+	if err := database.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM acknowledgment_logs WHERE acknowledged_at LIKE ?", datePrefix).Scan(&summary.Acknowledgments.TotalAcknowledged); err != nil {
+		return nil, err
+	}
 
 	// Average ack time: seconds between alert_logs.timestamp and acknowledgment_logs.acknowledged_at
-	database.QueryRowContext(ctx,
+	if err := database.QueryRowContext(ctx,
 		`SELECT COALESCE(AVG(
 			(julianday(ak.acknowledged_at) - julianday(al.timestamp)) * 86400
 		), 0) FROM acknowledgment_logs ak
 		INNER JOIN alert_logs al ON ak.alert_log_id = al.id
-		WHERE ak.acknowledged_at LIKE ?`, datePrefix).Scan(&summary.Acknowledgments.AvgAckSeconds)
+		WHERE ak.acknowledged_at LIKE ?`, datePrefix).Scan(&summary.Acknowledgments.AvgAckSeconds); err != nil {
+		return nil, err
+	}
 
 	return summary, nil
 }

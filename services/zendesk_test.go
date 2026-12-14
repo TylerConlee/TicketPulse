@@ -104,7 +104,7 @@ func TestIsNewTicket(t *testing.T) {
 			ticket := zendesk.Ticket{
 				CreatedAt: &createdAt,
 			}
-			result := isNewTicket(ticket)
+			result := isNewTicket(&ticket)
 			assert.Equal(t, tt.expected, result)
 		})
 	}
@@ -152,7 +152,7 @@ func TestIsUpdatedTicket(t *testing.T) {
 			ticket := zendesk.Ticket{
 				UpdatedAt: &updatedAt,
 			}
-			result := isUpdatedTicket(ticket, tt.lastPollTime)
+			result := isUpdatedTicket(&ticket, tt.lastPollTime)
 			assert.Equal(t, tt.expected, result)
 		})
 	}
@@ -230,7 +230,7 @@ func TestSlaConditionMatches_MetricTypes(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			label, color, metricType, matches := SlaConditionMatches(tt.metric)
+			label, color, metricType, matches := SlaConditionMatches(&tt.metric)
 
 			assert.Equal(t, tt.shouldMatch, matches)
 			if matches {
@@ -309,7 +309,7 @@ func TestSlaConditionMatches_TimeThresholds(t *testing.T) {
 				Metric:   "reply_time",
 			}
 
-			label, color, _, matches := SlaConditionMatches(metric)
+			label, color, _, matches := SlaConditionMatches(&metric)
 
 			assert.Equal(t, tt.shouldMatch, matches)
 			if matches {
@@ -329,7 +329,7 @@ func TestSlaConditionMatches_InactiveStage(t *testing.T) {
 		Metric:   "reply_time",
 	}
 
-	_, _, _, matches := SlaConditionMatches(metric)
+	_, _, _, matches := SlaConditionMatches(&metric)
 	assert.False(t, matches, "Inactive metrics should not match")
 }
 
@@ -342,7 +342,7 @@ func TestSlaConditionMatches_CompletedStage(t *testing.T) {
 		Metric:   "reply_time",
 	}
 
-	_, _, _, matches := SlaConditionMatches(metric)
+	_, _, _, matches := SlaConditionMatches(&metric)
 	assert.False(t, matches, "Completed metrics should not match")
 }
 
@@ -380,7 +380,7 @@ func TestGetSLALabel_WithSLAData(t *testing.T) {
 	ticket := zendesk.Ticket{}
 	ticket.ID = 100
 
-	label := GetSLALabel(ticket, slaData)
+	label := GetSLALabel(&ticket, slaData)
 	assert.Equal(t, "reply_time - 2 hours 30 minutes remaining", label)
 }
 
@@ -389,7 +389,7 @@ func TestGetSLALabel_NoSLAData(t *testing.T) {
 	ticket := zendesk.Ticket{}
 	ticket.ID = 999
 
-	label := GetSLALabel(ticket, slaData)
+	label := GetSLALabel(&ticket, slaData)
 	assert.Equal(t, "No SLA", label)
 }
 
@@ -400,7 +400,7 @@ func TestGetSLALabel_EmptyMetrics(t *testing.T) {
 	ticket := zendesk.Ticket{}
 	ticket.ID = 100
 
-	label := GetSLALabel(ticket, slaData)
+	label := GetSLALabel(&ticket, slaData)
 	assert.Equal(t, "No SLA", label)
 }
 
@@ -412,11 +412,11 @@ func TestAssignTicket_Success(t *testing.T) {
 		var body struct {
 			Ticket zendesk.Ticket `json:"ticket"`
 		}
-		json.NewDecoder(r.Body).Decode(&body)
+		_ = json.NewDecoder(r.Body).Decode(&body)
 		assert.Equal(t, int64(42), body.Ticket.AssigneeID)
 
 		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(map[string]interface{}{
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
 			"ticket": map[string]interface{}{
 				"id":          100,
 				"assignee_id": 42,
@@ -452,13 +452,13 @@ func TestAddInternalNote_Success(t *testing.T) {
 				Comment zendesk.TicketComment `json:"comment"`
 			} `json:"ticket"`
 		}
-		json.NewDecoder(r.Body).Decode(&body)
+		_ = json.NewDecoder(r.Body).Decode(&body)
 		assert.Equal(t, "Test note body", body.Ticket.Comment.Body)
 		assert.NotNil(t, body.Ticket.Comment.Public)
 		assert.False(t, *body.Ticket.Comment.Public)
 
 		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(map[string]interface{}{})
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{})
 	}))
 	defer server.Close()
 
@@ -484,7 +484,7 @@ func TestAddInternalNote_ServerError(t *testing.T) {
 // that use the library client (AssignTicket, AddInternalNote, etc.).
 func createTestZendeskClientWithLibrary(server *httptest.Server) *ZendeskClient {
 	zdClient, _ := zendesk.NewClient(server.Client())
-	zdClient.SetEndpointURL(server.URL)
+	_ = zdClient.SetEndpointURL(server.URL)
 	zdClient.SetCredential(zendesk.NewAPITokenCredential("test@example.com", "test-token"))
 
 	return &ZendeskClient{

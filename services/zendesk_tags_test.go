@@ -19,7 +19,7 @@ func TestListAllTags_SinglePage(t *testing.T) {
 		assert.Equal(t, "test@example.com/token", username)
 		assert.Equal(t, "test-token", password)
 
-		json.NewEncoder(w).Encode(map[string]interface{}{
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
 			"tags": []map[string]interface{}{
 				{"name": "billing", "count": 42},
 				{"name": "urgent", "count": 15},
@@ -44,7 +44,7 @@ func TestListAllTags_MultiplePages(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		callCount++
 		if callCount == 1 {
-			json.NewEncoder(w).Encode(map[string]interface{}{
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"tags": []map[string]interface{}{
 					{"name": "billing", "count": 42},
 					{"name": "urgent", "count": 15},
@@ -54,7 +54,7 @@ func TestListAllTags_MultiplePages(t *testing.T) {
 				},
 			})
 		} else {
-			json.NewEncoder(w).Encode(map[string]interface{}{
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"tags": []map[string]interface{}{
 					{"name": "support", "count": 7},
 					{"name": "feature-request", "count": 3},
@@ -77,7 +77,7 @@ func TestListAllTags_MultiplePages(t *testing.T) {
 
 func TestListAllTags_EmptyResponse(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]interface{}{
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
 			"tags":  []map[string]interface{}{},
 			"links": map[string]interface{}{"next": ""},
 		})
@@ -121,7 +121,7 @@ func TestListAllTags_Unauthorized(t *testing.T) {
 
 func TestListAllTags_MalformedJSON(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("{invalid json"))
+		_, _ = w.Write([]byte("{invalid json"))
 	}))
 	defer server.Close()
 
@@ -142,7 +142,7 @@ func TestListAllTags_LargeTagSet(t *testing.T) {
 				"count": i,
 			}
 		}
-		json.NewEncoder(w).Encode(map[string]interface{}{
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
 			"tags":  tags,
 			"links": map[string]interface{}{"next": ""},
 		})

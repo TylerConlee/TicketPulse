@@ -29,7 +29,7 @@ func createIntegrationTestUser(t *testing.T, database *db.SQLDatabase, email str
 // TestSLAAlertCacheDeduplication tests the SLA alert deduplication workflow
 func TestSLAAlertCacheDeduplication(t *testing.T) {
 	database := setupIntegrationTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	user := createIntegrationTestUser(t, database, "test@example.com")
 	ctx := context.Background()
@@ -44,7 +44,7 @@ func TestSLAAlertCacheDeduplication(t *testing.T) {
 		Label:      "Less than 2 hours remaining",
 	}
 
-	err := models.CreateSLAAlertCache(ctx, database, cacheEntry)
+	err := models.CreateSLAAlertCache(ctx, database, &cacheEntry)
 	require.NoError(t, err)
 
 	// Try to retrieve the same alert - should find it (deduplication)
@@ -61,7 +61,7 @@ func TestSLAAlertCacheDeduplication(t *testing.T) {
 // TestSLAAlertCacheLabelChange tests that alerts are sent when SLA label changes
 func TestSLAAlertCacheLabelChange(t *testing.T) {
 	database := setupIntegrationTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	user := createIntegrationTestUser(t, database, "test@example.com")
 	ctx := context.Background()
@@ -76,7 +76,7 @@ func TestSLAAlertCacheLabelChange(t *testing.T) {
 		Label:      "Less than 2 hours remaining",
 	}
 
-	err := models.CreateSLAAlertCache(ctx, database, cacheEntry)
+	err := models.CreateSLAAlertCache(ctx, database, &cacheEntry)
 	require.NoError(t, err)
 
 	// Now check with a new label (SLA progressed)
@@ -102,7 +102,7 @@ func TestSLAAlertCacheLabelChange(t *testing.T) {
 		Label:      newLabel,
 	}
 
-	err = models.CreateSLAAlertCache(ctx, database, newCacheEntry)
+	err = models.CreateSLAAlertCache(ctx, database, &newCacheEntry)
 	assert.NoError(t, err)
 
 	// Verify the new entry
@@ -114,7 +114,7 @@ func TestSLAAlertCacheLabelChange(t *testing.T) {
 // TestSLAAlertSeparateMetricTypes tests that reply and resolution SLAs are tracked separately
 func TestSLAAlertSeparateMetricTypes(t *testing.T) {
 	database := setupIntegrationTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	user := createIntegrationTestUser(t, database, "test@example.com")
 	ctx := context.Background()
@@ -141,9 +141,9 @@ func TestSLAAlertSeparateMetricTypes(t *testing.T) {
 		Label:      "Less than 4 hours remaining",
 	}
 
-	err := models.CreateSLAAlertCache(ctx, database, replyEntry)
+	err := models.CreateSLAAlertCache(ctx, database, &replyEntry)
 	require.NoError(t, err)
-	err = models.CreateSLAAlertCache(ctx, database, resolutionEntry)
+	err = models.CreateSLAAlertCache(ctx, database, &resolutionEntry)
 	require.NoError(t, err)
 
 	// Verify both entries exist independently
@@ -234,7 +234,7 @@ func TestSlaConditionMatchesIntegration(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			label, _, metricType, matches := services.SlaConditionMatches(tc.metric)
+			label, _, metricType, matches := services.SlaConditionMatches(&tc.metric)
 
 			assert.Equal(t, tc.expectMatch, matches)
 			if matches {
@@ -248,7 +248,7 @@ func TestSlaConditionMatchesIntegration(t *testing.T) {
 // TestAlertLogCreation tests the alert logging functionality
 func TestAlertLogCreation(t *testing.T) {
 	database := setupIntegrationTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	user := createIntegrationTestUser(t, database, "test@example.com")
 	ctx := context.Background()
@@ -269,7 +269,7 @@ func TestAlertLogCreation(t *testing.T) {
 // TestTagAlertWithUserAssociation tests tag alerts are properly associated with users
 func TestTagAlertWithUserAssociation(t *testing.T) {
 	database := setupIntegrationTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	user1 := createIntegrationTestUser(t, database, "user1@example.com")
 	user2 := createIntegrationTestUser(t, database, "user2@example.com")

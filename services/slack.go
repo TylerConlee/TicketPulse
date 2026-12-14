@@ -178,7 +178,7 @@ func (s *SlackService) StartSocketMode(ctx context.Context) {
 							action := callback.ActionCallback.BlockActions[0]
 							log.Printf("Socket mode: block action received: actionID=%s value=%s", action.ActionID, action.Value)
 							if action.ActionID == "acknowledge" {
-								go s.HandleAcknowledge(callback)
+								go s.HandleAcknowledge(&callback)
 							}
 						}
 					}
@@ -202,7 +202,7 @@ func (s *SlackService) StartSocketMode(ctx context.Context) {
 	}
 }
 
-func (s *SlackService) HandleAcknowledge(callback slack.InteractionCallback) {
+func (s *SlackService) HandleAcknowledge(callback *slack.InteractionCallback) {
 	now := time.Now()
 	slackUserID := callback.User.ID
 
@@ -296,7 +296,7 @@ func (s *SlackService) HandleAcknowledge(callback slack.InteractionCallback) {
 
 // SendSlackMessage creates a temporary ZendeskClient for backward compatibility.
 // Prefer SendSlackMessageWithClient when a ZendeskClient is already available.
-func (s *SlackService) SendSlackMessage(channelID, alertType, slaLabel string, ticket zendesk.Ticket, slaInfo *SLAInfo, alertTag string, color string) error {
+func (s *SlackService) SendSlackMessage(channelID, alertType, slaLabel string, ticket *zendesk.Ticket, slaInfo *SLAInfo, alertTag string, color string) error {
 	zc, err := NewZendeskClient(s.DB)
 	if err != nil {
 		return fmt.Errorf("failed to create Zendesk client: %v", err)
@@ -306,7 +306,7 @@ func (s *SlackService) SendSlackMessage(channelID, alertType, slaLabel string, t
 
 // SendSlackMessageWithClient sends a Slack alert, reusing the provided ZendeskClient
 // for requester/organization lookups (which benefit from the client's built-in cache).
-func (s *SlackService) SendSlackMessageWithClient(channelID, alertType, slaLabel string, ticket zendesk.Ticket, slaInfo *SLAInfo, alertTag string, color string, zc *ZendeskClient) error {
+func (s *SlackService) SendSlackMessageWithClient(channelID, alertType, slaLabel string, ticket *zendesk.Ticket, slaInfo *SLAInfo, alertTag string, color string, zc *ZendeskClient) error {
 	logging.Debug(logging.AreaSlack, "SendSlackMessage: channelID=%s alertType=%s slaLabel=%q ticketID=%d tag=%s color=%s",
 		channelID, alertType, slaLabel, ticket.ID, alertTag, color)
 
@@ -413,11 +413,12 @@ func (s *SlackService) SendSlackMessageWithClient(channelID, alertType, slaLabel
 
 	// Add text for priority and SLA expiration
 	var contextText string
-	if isSLAAlert && strings.Contains(slaLabel, "BREACHED") {
+	switch {
+	case isSLAAlert && strings.Contains(slaLabel, "BREACHED"):
 		contextText = fmt.Sprintf("*Ticket Priority:* %s | *SLA Breached at:* %s", ticket.Priority, slaExpiration)
-	} else if isSLAAlert {
+	case isSLAAlert:
 		contextText = fmt.Sprintf("*Ticket Priority:* %s | *SLA Expires at:* %s", ticket.Priority, slaExpiration)
-	} else {
+	default:
 		contextText = fmt.Sprintf("*Ticket Priority:* %s", ticket.Priority)
 	}
 	contextElements = append(contextElements, slack.NewTextBlockObject("mrkdwn", contextText, false, false))
@@ -520,7 +521,8 @@ func sendSlackDM(slackService *SlackService, slackUserID string, unreadTickets [
 	// Add Unread Tickets Block
 	if len(unreadTickets) > 0 {
 		blocks = append(blocks, slack.NewSectionBlock(slack.NewTextBlockObject("mrkdwn", "*Unread Tickets*:", false, false), nil, nil))
-		for _, ticket := range unreadTickets {
+		for i := range unreadTickets {
+			ticket := &unreadTickets[i]
 			ticketInfo := fmt.Sprintf("• *%s* (ID: %d)\n", ticket.Subject, ticket.ID)
 			blocks = append(blocks, slack.NewSectionBlock(slack.NewTextBlockObject("mrkdwn", ticketInfo, false, false), nil, nil))
 		}
@@ -530,7 +532,8 @@ func sendSlackDM(slackService *SlackService, slackUserID string, unreadTickets [
 	// Add Open Tickets with SLA Block
 	if len(openTicketsWithSLA) > 0 {
 		blocks = append(blocks, slack.NewSectionBlock(slack.NewTextBlockObject("mrkdwn", "*Open Tickets with Active SLAs*:", false, false), nil, nil))
-		for _, ticket := range openTicketsWithSLA {
+		for i := range openTicketsWithSLA {
+			ticket := &openTicketsWithSLA[i]
 			slaLabel := GetSLALabel(ticket, slaData)
 			ticketInfo := fmt.Sprintf("• *%s* (ID: %d) - SLA: %s\n", ticket.Subject, ticket.ID, slaLabel)
 			blocks = append(blocks, slack.NewSectionBlock(slack.NewTextBlockObject("mrkdwn", ticketInfo, false, false), nil, nil))

@@ -51,7 +51,7 @@ func (s *SSEServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"service": service,
 			"data":    statusData,
 		})
-		fmt.Fprintf(w, "data: %s\n\n", statusMsg)
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", statusMsg)
 		flusher.Flush()
 	}
 	s.mu.Unlock()
@@ -59,7 +59,7 @@ func (s *SSEServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for {
 		select {
 		case msg := <-notificationChan:
-			fmt.Fprintf(w, "data: %s\n\n", msg)
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", msg)
 			flusher.Flush()
 		case <-r.Context().Done():
 			return
@@ -74,16 +74,17 @@ func (s *SSEServer) NotifyAll(message string) {
 	var msgData map[string]interface{}
 	if err := json.Unmarshal([]byte(message), &msgData); err == nil {
 		if event, ok := msgData["event"].(string); ok && event == "connection-status" {
-			data := msgData["data"].(map[string]interface{})
-			service := data["service"].(string)
-
-			// Convert interface{} map to map[string]string
-			statusMap := make(map[string]string)
-			for k, v := range data {
-				statusMap[k] = fmt.Sprintf("%v", v)
+			// A malformed status message is still broadcast below; it just isn't cached.
+			data, okData := msgData["data"].(map[string]interface{})
+			service, okService := data["service"].(string)
+			if okData && okService {
+				// Convert interface{} map to map[string]string
+				statusMap := make(map[string]string)
+				for k, v := range data {
+					statusMap[k] = fmt.Sprintf("%v", v)
+				}
+				s.ConnectionStatus[service] = statusMap // Store the latest status
 			}
-
-			s.ConnectionStatus[service] = statusMap // Store the latest status
 		}
 	}
 

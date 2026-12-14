@@ -1,0 +1,154 @@
+{{define "content"}}
+{{$s := .Settings}}
+<form method="POST" action="/admin/customer-success" class="space-y-6 max-w-4xl">
+  {{.CSRFField}}
+  {{if .Saved}}<div class="p-3 rounded-lg bg-green-50 text-green-800 text-sm">Settings saved.</div>{{end}}
+
+  <div class="bg-white rounded-xl border border-gray-200 shadow-sm p-5 flex flex-wrap items-center justify-between gap-4">
+    <div>
+      <h3 class="text-sm font-semibold text-gray-900">Customer Success</h3>
+      <p class="text-xs text-gray-500 mt-1">Syncs organizations and ticket metadata from Zendesk every 5 minutes, scores account health, and sends account alerts. {{.SyncedOrgs}} organizations synced.</p>
+      {{with .Sync}}{{if not .At.IsZero}}<p class="text-xs mt-1 {{if .Err}}text-red-600{{else}}text-gray-500{{end}}">Last sync {{ago .At}}: {{if .Err}}{{.Err}}{{else}}{{.TicketsSeen}} tickets read, {{.AccountsRated}} accounts scored, {{.AlertsSent}} alerts sent{{if .Backfilling}} (loading history){{end}}{{end}}</p>{{end}}{{end}}
+    </div>
+    <label class="flex items-center gap-2 text-sm font-medium text-gray-900">
+      <input type="hidden" name="enabled" value="false">
+      <input type="checkbox" name="enabled" value="true" {{if $s.Enabled}}checked{{end}} class="rounded border-gray-300">
+      Enabled
+    </label>
+  </div>
+
+  <!-- Field mapping -->
+  <div class="bg-white rounded-xl border border-gray-200 shadow-sm">
+    <div class="px-5 py-4 border-b border-gray-100">
+      <h3 class="text-sm font-semibold text-gray-900">Organization field mapping</h3>
+      <p class="text-xs text-gray-500 mt-1">Pick which Zendesk organization fields hold each value. Anything left blank is simply not shown. TicketPulse only reads these fields and never writes to Zendesk organizations.</p>
+    </div>
+    <div class="p-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
+      {{if .FieldsError}}<p class="sm:col-span-2 p-3 rounded-lg bg-amber-50 text-amber-800 text-xs">{{.FieldsError}}</p>{{end}}
+      {{template "cs_field_select" (dict "Name" "renewal_date_field" "Label" "Renewal date" "Hint" "Date field, or text like 2027-03-31" "Value" $s.RenewalDateField "Fields" .OrgFields)}}
+      {{template "cs_field_select" (dict "Name" "contract_value_field" "Label" "Contract value / ARR" "Hint" "Number, decimal, or text like $120,000" "Value" $s.ContractValueField "Fields" .OrgFields)}}
+      {{template "cs_field_select" (dict "Name" "tier_field" "Label" "Tier / segment" "Hint" "Dropdown or text" "Value" $s.TierField "Fields" .OrgFields)}}
+      {{template "cs_field_select" (dict "Name" "owner_field" "Label" "Account owner" "Hint" "Email or name of a TicketPulse user. You can also assign owners per account." "Value" $s.OwnerField "Fields" .OrgFields)}}
+    </div>
+  </div>
+
+  <!-- Signals -->
+  <div class="bg-white rounded-xl border border-gray-200 shadow-sm">
+    <div class="px-5 py-4 border-b border-gray-100">
+      <h3 class="text-sm font-semibold text-gray-900">Health model</h3>
+      <p class="text-xs text-gray-500 mt-1">Every account starts at 100. Each signal subtracts (or adds) points per occurrence, up to its cap. 80+ is healthy, 60&ndash;79 is watch, below 60 is at risk.</p>
+    </div>
+    <div class="p-5 space-y-5">
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1" for="renewal_window_days">Renewal window (days)</label>
+          <input type="number" min="1" name="renewal_window_days" id="renewal_window_days" value="{{$s.RenewalWindowDays}}" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1" for="silence_days">"Gone quiet" after (days)</label>
+          <input type="number" min="1" name="silence_days" id="silence_days" value="{{$s.SilenceDays}}" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1" for="history_days">Ticket history to load (days)</label>
+          <input type="number" min="30" name="history_days" id="history_days" value="{{$s.HistoryDays}}" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
+        </div>
+      </div>
+      <div>
+        <label class="block text-sm font-medium text-gray-700 mb-1" for="escalation_tags">Escalation tags</label>
+        <input type="text" name="escalation_tags" id="escalation_tags" value="{{.EscalationTags}}" placeholder="escalated, engineering_escalation" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-mono">
+        <p class="mt-1 text-xs text-gray-500">Open tickets carrying any of these tags count as escalations.</p>
+      </div>
+      <table class="w-full text-sm">
+        <thead class="text-left text-xs font-medium text-gray-500 uppercase tracking-wide"><tr><th class="py-1">Signal</th><th class="py-1 w-32">Points each</th><th class="py-1 w-32">Cap</th></tr></thead>
+        <tbody class="divide-y divide-gray-100">
+          {{template "cs_weight_row" (dict "Label" "Open high/urgent ticket" "Name" "w_urgent_open" "Value" $s.Weights.UrgentOpen "CapName" "w_urgent_open_cap" "Cap" $s.Weights.UrgentOpenCap)}}
+          {{template "cs_weight_row" (dict "Label" "Open escalation" "Name" "w_escalation" "Value" $s.Weights.Escalation "CapName" "w_escalation_cap" "Cap" $s.Weights.EscalationCap)}}
+          {{template "cs_weight_row" (dict "Label" "SLA breach (30 days)" "Name" "w_sla_breach" "Value" $s.Weights.SLABreach "CapName" "w_sla_breach_cap" "Cap" $s.Weights.SLABreachCap)}}
+          {{template "cs_weight_row" (dict "Label" "Bad CSAT (90 days)" "Name" "w_bad_csat" "Value" $s.Weights.BadCSAT "CapName" "w_bad_csat_cap" "Cap" $s.Weights.BadCSATCap)}}
+          {{template "cs_weight_row" (dict "Label" "Good CSAT (90 days, adds)" "Name" "w_good_csat" "Value" $s.Weights.GoodCSAT "CapName" "w_good_csat_cap" "Cap" $s.Weights.GoodCSATCap)}}
+          {{template "cs_weight_row" (dict "Label" "Open ticket beyond 3" "Name" "w_backlog" "Value" $s.Weights.BacklogPerTicket "CapName" "w_backlog_cap" "Cap" $s.Weights.BacklogCap)}}
+          {{template "cs_weight_row" (dict "Label" "Volume spike (2x normal)" "Name" "w_volume_spike" "Value" $s.Weights.VolumeSpike "CapName" "" "Cap" 0)}}
+          {{template "cs_weight_row" (dict "Label" "Gone quiet" "Name" "w_silence" "Value" $s.Weights.Silence "CapName" "" "Cap" 0)}}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Alerts -->
+  <div class="bg-white rounded-xl border border-gray-200 shadow-sm">
+    <div class="px-5 py-4 border-b border-gray-100"><h3 class="text-sm font-semibold text-gray-900">Alerts and digest</h3></div>
+    <div class="p-5 space-y-4 text-sm">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1" for="alert_channel_id">Default account alert channel</label>
+          <select name="alert_channel_id" id="alert_channel_id" class="w-full rounded-lg border border-gray-300 px-2 py-2 text-sm" data-channel-select>
+            <option value="" data-name="">None</option>
+            {{range .SlackChannels}}<option value="{{.ID}}" data-name="{{.Name}}" {{if eq .ID $s.AlertChannelID}}selected{{end}}>#{{.Name}}</option>{{end}}
+            {{if and $s.AlertChannelID (not .SlackChannels)}}<option value="{{$s.AlertChannelID}}" data-name="{{$s.AlertChannelName}}" selected>#{{$s.AlertChannelName}}</option>{{end}}
+          </select>
+          <input type="hidden" name="alert_channel_name" value="{{$s.AlertChannelName}}">
+          <p class="mt-1 text-xs text-gray-500">Used for renewal alerts and for watched accounts without their own channel.</p>
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1" for="health_drop_threshold">Health drop alert (points in 7 days)</label>
+          <input type="number" min="1" max="100" name="health_drop_threshold" id="health_drop_threshold" value="{{$s.HealthDropThreshold}}" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
+          <p class="mt-1 text-xs text-gray-500">Applies to watched accounts and accounts in their renewal window.</p>
+        </div>
+      </div>
+      <label class="flex items-center gap-2">
+        <input type="hidden" name="alert_on_renewal" value="false">
+        <input type="checkbox" name="alert_on_renewal" value="true" {{if $s.AlertOnRenewal}}checked{{end}} class="rounded border-gray-300">
+        Alert the channel and DM the owner when an account enters its renewal window
+      </label>
+      <div class="pt-4 border-t border-gray-100">
+        <label class="flex items-center gap-2 font-medium text-gray-900">
+          <input type="hidden" name="digest_enabled" value="false">
+          <input type="checkbox" name="digest_enabled" value="true" {{if $s.DigestEnabled}}checked{{end}} class="rounded border-gray-300">
+          Weekly account digest
+        </label>
+        <p class="text-xs text-gray-500 mt-1 ml-6">Each account owner with a linked Slack user gets a DM ranking their accounts by risk, with week-over-week changes and renewals.</p>
+        <div class="mt-3 ml-6 grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <select name="digest_weekday" class="rounded-lg border border-gray-300 px-2 py-2 text-sm">{{range .Weekdays}}<option {{if eq . $s.DigestWeekday}}selected{{end}}>{{.}}</option>{{end}}</select>
+          <input type="time" name="digest_time" value="{{$s.DigestTime}}" class="rounded-lg border border-gray-300 px-3 py-2 text-sm">
+          <input type="text" name="digest_timezone" value="{{$s.DigestTZ}}" placeholder="America/Los_Angeles" class="rounded-lg border border-gray-300 px-3 py-2 text-sm">
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="flex flex-wrap items-center justify-end gap-3">
+    <button type="submit" name="action" value="resync" class="px-4 py-2 rounded-lg border border-gray-300 text-sm font-medium text-gray-700 bg-white hover:bg-gray-50" title="Forget the sync cursor and reload ticket history">Save &amp; reload history</button>
+    <button type="submit" name="action" value="sync" class="px-4 py-2 rounded-lg border border-gray-300 text-sm font-medium text-gray-700 bg-white hover:bg-gray-50">Save &amp; sync now</button>
+    <button type="submit" name="action" value="save" class="px-5 py-2 rounded-lg bg-brand-600 text-white text-sm font-medium hover:bg-brand-700">Save</button>
+  </div>
+</form>
+<script nonce="{{.CSPNonce}}">
+document.querySelectorAll('[data-channel-select]').forEach(function (sel) {
+  sel.addEventListener('change', function () {
+    var opt = sel.options[sel.selectedIndex];
+    sel.parentElement.querySelector('input[type="hidden"]').value = opt.getAttribute('data-name') || '';
+  });
+});
+</script>
+{{end}}
+
+{{define "cs_field_select"}}
+<div>
+  <label class="block text-sm font-medium text-gray-700 mb-1" for="{{.Name}}">{{.Label}}</label>
+  <select name="{{.Name}}" id="{{.Name}}" class="w-full rounded-lg border border-gray-300 px-2 py-2 text-sm">
+    <option value="">Not mapped</option>
+    {{$v := .Value}}{{$found := false}}
+    {{range .Fields}}<option value="{{.Key}}" {{if eq .Key $v}}selected{{$found = true}}{{end}}>{{.Title}} ({{.Type}})</option>{{end}}
+    {{if and $v (not $found)}}<option value="{{$v}}" selected>{{$v}}</option>{{end}}
+  </select>
+  <p class="mt-1 text-xs text-gray-500">{{.Hint}}</p>
+</div>
+{{end}}
+
+{{define "cs_weight_row"}}
+<tr>
+  <td class="py-2 text-gray-700">{{.Label}}</td>
+  <td class="py-2"><input type="number" min="0" max="100" name="{{.Name}}" value="{{.Value}}" class="w-24 rounded-lg border border-gray-300 px-2 py-1 text-sm"></td>
+  <td class="py-2">{{if .CapName}}<input type="number" min="0" max="100" name="{{.CapName}}" value="{{.Cap}}" class="w-24 rounded-lg border border-gray-300 px-2 py-1 text-sm">{{else}}<span class="text-xs text-gray-400">once</span>{{end}}</td>
+</tr>
+{{end}}

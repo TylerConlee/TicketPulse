@@ -128,7 +128,7 @@ func TestBuildChannelList_NilService(t *testing.T) {
 
 func TestAlertsAddHandler_NoSession(t *testing.T) {
 	database := setupHandlersTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 	handler := NewAppHandler(database, nil, nil)
 
 	req := httptest.NewRequest("POST", "/alerts/add", nil)
@@ -142,7 +142,7 @@ func TestAlertsAddHandler_NoSession(t *testing.T) {
 
 func TestAlertsAddHandler_MissingFields(t *testing.T) {
 	database := setupHandlersTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 	handler := NewAppHandler(database, nil, nil)
 
 	err := models.CreateUser(database, "test@example.com", "Test User", models.AdminRole, false)
@@ -174,7 +174,7 @@ func TestAlertsAddHandler_MissingFields(t *testing.T) {
 
 func TestAlertsAddHandler_Success(t *testing.T) {
 	database := setupHandlersTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 	handler := NewAppHandler(database, nil, nil)
 
 	err := models.CreateUser(database, "test@example.com", "Test User", models.AdminRole, false)
@@ -204,7 +204,7 @@ func TestAlertsAddHandler_Success(t *testing.T) {
 
 func TestAlertsUpdateHandler_NoSession(t *testing.T) {
 	database := setupHandlersTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 	handler := NewAppHandler(database, nil, nil)
 
 	req := httptest.NewRequest("POST", "/alerts/update/1", nil)
@@ -219,7 +219,7 @@ func TestAlertsUpdateHandler_NoSession(t *testing.T) {
 
 func TestAlertsUpdateHandler_InvalidID(t *testing.T) {
 	database := setupHandlersTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 	handler := NewAppHandler(database, nil, nil)
 
 	err := models.CreateUser(database, "test@example.com", "Test User", models.AdminRole, false)
@@ -239,7 +239,7 @@ func TestAlertsUpdateHandler_InvalidID(t *testing.T) {
 
 func TestAlertsUpdateHandler_NotFound(t *testing.T) {
 	database := setupHandlersTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 	handler := NewAppHandler(database, nil, nil)
 
 	err := models.CreateUser(database, "test@example.com", "Test User", models.AdminRole, false)
@@ -259,7 +259,7 @@ func TestAlertsUpdateHandler_NotFound(t *testing.T) {
 
 func TestAlertsUpdateHandler_Forbidden(t *testing.T) {
 	database := setupHandlersTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 	handler := NewAppHandler(database, nil, nil)
 
 	err := models.CreateUser(database, "owner@example.com", "Owner", models.AdminRole, false)
@@ -291,7 +291,7 @@ func TestAlertsUpdateHandler_Forbidden(t *testing.T) {
 
 func TestAlertsUpdateHandler_Success(t *testing.T) {
 	database := setupHandlersTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 	handler := NewAppHandler(database, nil, nil)
 
 	err := models.CreateUser(database, "test@example.com", "Test User", models.AdminRole, false)
@@ -326,7 +326,7 @@ func TestAlertsUpdateHandler_Success(t *testing.T) {
 
 func TestAlertsDeleteHandler_NoSession(t *testing.T) {
 	database := setupHandlersTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 	handler := NewAppHandler(database, nil, nil)
 
 	req := httptest.NewRequest("POST", "/alerts/delete/1", nil)
@@ -341,7 +341,7 @@ func TestAlertsDeleteHandler_NoSession(t *testing.T) {
 
 func TestAlertsDeleteHandler_InvalidID(t *testing.T) {
 	database := setupHandlersTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 	handler := NewAppHandler(database, nil, nil)
 
 	err := models.CreateUser(database, "test@example.com", "Test User", models.AdminRole, false)
@@ -360,7 +360,7 @@ func TestAlertsDeleteHandler_InvalidID(t *testing.T) {
 
 func TestAlertsDeleteHandler_Forbidden(t *testing.T) {
 	database := setupHandlersTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 	handler := NewAppHandler(database, nil, nil)
 
 	err := models.CreateUser(database, "owner@example.com", "Owner", models.AdminRole, false)
@@ -387,7 +387,7 @@ func TestAlertsDeleteHandler_Forbidden(t *testing.T) {
 
 func TestAlertsDeleteHandler_Success(t *testing.T) {
 	database := setupHandlersTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 	handler := NewAppHandler(database, nil, nil)
 
 	err := models.CreateUser(database, "test@example.com", "Test User", models.AdminRole, false)
@@ -420,7 +420,7 @@ func TestAlertsDeleteHandler_Success(t *testing.T) {
 
 func TestAlertsBulkDeleteHandler_NoSession(t *testing.T) {
 	database := setupHandlersTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 	handler := NewAppHandler(database, nil, nil)
 
 	req := httptest.NewRequest("POST", "/alerts/bulk-delete", nil)
@@ -434,7 +434,7 @@ func TestAlertsBulkDeleteHandler_NoSession(t *testing.T) {
 
 func TestAlertsBulkDeleteHandler_NoIDs(t *testing.T) {
 	database := setupHandlersTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 	handler := NewAppHandler(database, nil, nil)
 
 	err := models.CreateUser(database, "test@example.com", "Test User", models.AdminRole, false)
@@ -453,7 +453,7 @@ func TestAlertsBulkDeleteHandler_NoIDs(t *testing.T) {
 
 func TestAlertsBulkDeleteHandler_Success(t *testing.T) {
 	database := setupHandlersTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 	handler := NewAppHandler(database, nil, nil)
 
 	err := models.CreateUser(database, "test@example.com", "Test User", models.AdminRole, false)
@@ -496,7 +496,7 @@ func TestAlertsBulkDeleteHandler_Success(t *testing.T) {
 
 func TestAlertsTagsJSONHandler_EmptyCache(t *testing.T) {
 	database := setupHandlersTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 	handler := NewAppHandler(database, nil, nil)
 
 	req := httptest.NewRequest("GET", "/alerts/tags", nil)
@@ -515,7 +515,7 @@ func TestAlertsTagsJSONHandler_EmptyCache(t *testing.T) {
 
 func TestAlertsTagsJSONHandler_WithCachedTags(t *testing.T) {
 	database := setupHandlersTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 	handler := NewAppHandler(database, nil, nil)
 
 	err := models.ClearAndReplaceCachedTags(database, []string{"billing", "urgent", "support"})

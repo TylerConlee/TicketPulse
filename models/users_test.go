@@ -18,7 +18,7 @@ func setupTestDB(t *testing.T) *db.SQLDatabase {
 
 func TestCreateUser(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	assert.NoError(t, err)
@@ -34,7 +34,7 @@ func TestCreateUser(t *testing.T) {
 
 func TestCreateUser_DuplicateEmail(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	assert.NoError(t, err)
@@ -46,7 +46,7 @@ func TestCreateUser_DuplicateEmail(t *testing.T) {
 
 func TestGetUserByEmail(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	// Create user first
 	err := CreateUser(database, "test@example.com", "Test User", AgentRole, true)
@@ -62,7 +62,7 @@ func TestGetUserByEmail(t *testing.T) {
 
 func TestGetUserByEmail_CaseInsensitive(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "Test@Example.COM", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -74,7 +74,7 @@ func TestGetUserByEmail_CaseInsensitive(t *testing.T) {
 
 func TestGetUserByEmail_NotFound(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	_, err := GetUserByEmail(database, "nonexistent@example.com")
 	assert.ErrorIs(t, err, ErrUserNotFound)
@@ -82,7 +82,7 @@ func TestGetUserByEmail_NotFound(t *testing.T) {
 
 func TestGetUserByID(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, true)
 	require.NoError(t, err)
@@ -99,7 +99,7 @@ func TestGetUserByID(t *testing.T) {
 
 func TestGetUserByID_NotFound(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	_, err := GetUserByID(database, 99999)
 	assert.Error(t, err)
@@ -107,7 +107,7 @@ func TestGetUserByID_NotFound(t *testing.T) {
 
 func TestGetAllUsers(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	// Create multiple users
 	err := CreateUser(database, "user1@example.com", "User 1", AdminRole, false)
@@ -122,7 +122,7 @@ func TestGetAllUsers(t *testing.T) {
 
 func TestGetAllUsers_Empty(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	users, err := GetAllUsers(database)
 	assert.NoError(t, err)
@@ -131,7 +131,7 @@ func TestGetAllUsers_Empty(t *testing.T) {
 
 func TestDeleteUserByID(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -149,7 +149,7 @@ func TestDeleteUserByID(t *testing.T) {
 
 func TestIsFirstUser(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	// Should be true when no users exist
 	assert.True(t, IsFirstUser(database))
@@ -164,7 +164,7 @@ func TestIsFirstUser(t *testing.T) {
 
 func TestGetUserCount(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	count, err := GetUserCount(database)
 	assert.NoError(t, err)
@@ -180,7 +180,7 @@ func TestGetUserCount(t *testing.T) {
 
 func TestUpdateSlackUserID(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -196,7 +196,7 @@ func TestUpdateSlackUserID(t *testing.T) {
 
 func TestUpdateDailySummarySettings(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -217,7 +217,7 @@ func TestUpdateDailySummarySettings(t *testing.T) {
 
 func TestGetUsersWithDailySummaryEnabled(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	// Create users with different daily summary settings
 	err := CreateUser(database, "user1@example.com", "User 1", AdminRole, true)
@@ -234,7 +234,7 @@ func TestGetUsersWithDailySummaryEnabled(t *testing.T) {
 
 func TestUpdateWorkDaySettings(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -257,7 +257,7 @@ func TestUpdateWorkDaySettings(t *testing.T) {
 
 func TestUpdateSummaryFilterSettings(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -277,7 +277,7 @@ func TestUpdateSummaryFilterSettings(t *testing.T) {
 
 func TestCreateTagAlert(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	// Create user first
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
@@ -300,7 +300,7 @@ func TestCreateTagAlert(t *testing.T) {
 
 func TestGetTagAlertsByUser(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -320,7 +320,7 @@ func TestGetTagAlertsByUser(t *testing.T) {
 
 func TestGetTagAlertsByUser_Empty(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -335,7 +335,7 @@ func TestGetTagAlertsByUser_Empty(t *testing.T) {
 
 func TestDeleteTagAlert(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -361,7 +361,7 @@ func TestDeleteTagAlert(t *testing.T) {
 
 func TestGetAllTagAlerts(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	// Create two users with alerts
 	err := CreateUser(database, "user1@example.com", "User 1", AdminRole, false)
@@ -392,7 +392,7 @@ func TestGetAllTagAlerts(t *testing.T) {
 
 func TestGetAllTagAlerts_Empty(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	alerts, err := GetAllTagAlerts(database)
 	assert.NoError(t, err)
@@ -403,7 +403,7 @@ func TestGetAllTagAlerts_Empty(t *testing.T) {
 
 func TestUpdateUser(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Old Name", AgentRole, false)
 	require.NoError(t, err)
@@ -414,7 +414,7 @@ func TestUpdateUser(t *testing.T) {
 	user.Name = "New Name"
 	user.Role = AdminRole
 	user.DailySummary = true
-	err = UpdateUser(database, user)
+	err = UpdateUser(database, &user)
 	assert.NoError(t, err)
 
 	updated, err := GetUserByID(database, user.ID)
@@ -428,7 +428,7 @@ func TestUpdateUser(t *testing.T) {
 
 func TestUpdateSlackUserID_NonExistentUser(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := UpdateSlackUserID(database, "nonexistent@example.com", "U12345")
 	assert.NoError(t, err)
@@ -436,7 +436,7 @@ func TestUpdateSlackUserID_NonExistentUser(t *testing.T) {
 
 func TestUpdateSlackUserID_Overwrite(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -456,7 +456,7 @@ func TestUpdateSlackUserID_Overwrite(t *testing.T) {
 
 func TestGetUserByID_WithWorkDaySettings(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -502,7 +502,7 @@ func TestValidRole(t *testing.T) {
 
 func TestGetAllUsersPaginated(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	for i := 0; i < 5; i++ {
 		err := CreateUser(database, fmt.Sprintf("user%d@example.com", i), fmt.Sprintf("User %d", i), AgentRole, false)
@@ -530,7 +530,7 @@ func TestGetAllUsersPaginated(t *testing.T) {
 
 func TestGetFirstUserID_NoUsers(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	id, err := GetFirstUserID(database)
 	assert.NoError(t, err)
@@ -539,7 +539,7 @@ func TestGetFirstUserID_NoUsers(t *testing.T) {
 
 func TestGetFirstUserID_WithUsers(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "first@example.com", "First", AdminRole, false)
 	require.NoError(t, err)
@@ -555,7 +555,7 @@ func TestGetFirstUserID_WithUsers(t *testing.T) {
 
 func TestGetAllTagAlertsPaginated(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -585,7 +585,7 @@ func TestGetAllTagAlertsPaginated(t *testing.T) {
 
 func TestGetTagAlertByID(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -607,7 +607,7 @@ func TestGetTagAlertByID(t *testing.T) {
 
 func TestGetTagAlertByID_NotFound(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	_, err := GetTagAlertByID(database, 99999)
 	assert.Error(t, err)

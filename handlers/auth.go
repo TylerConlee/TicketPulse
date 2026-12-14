@@ -63,6 +63,10 @@ func BaseURL() string {
 }
 
 func (h *AppHandler) GoogleLoginHandler(w http.ResponseWriter, r *http.Request) {
+	if !GoogleLoginEnabled() {
+		http.Redirect(w, r, "/login?error=unavailable", http.StatusSeeOther)
+		return
+	}
 	state := randomState()
 
 	// Delete any stale oauthstate cookie that may exist on the legacy path
@@ -116,7 +120,7 @@ func (h *AppHandler) GoogleCallbackHandler(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	if err := createSession(w, r, user); err != nil {
+	if err := createSession(w, r, &user); err != nil {
 		log.Println("Error creating session:", err)
 		http.Redirect(w, r, "/login", http.StatusTemporaryRedirect)
 		return
@@ -160,36 +164,10 @@ func fetchGoogleUserInfo(code string) (*oauth2api.Userinfo, error) {
 var ErrUnauthorizedUser = errors.New("user is not authorized to access this application")
 
 func (h *AppHandler) getOrCreateUser(userInfo *oauth2api.Userinfo) (models.User, error) {
-	user, err := models.GetUserByEmail(h.DB, userInfo.Email)
-	if err == nil {
-		return user, nil
-	}
-	if !errors.Is(err, models.ErrUserNotFound) {
-		return models.User{}, err
-	}
-
-	userCount, err := models.GetUserCount(h.DB)
-	if err != nil {
-		return models.User{}, err
-	}
-
-	if userCount == 0 {
-		log.Println("Creating first user as admin:", userInfo.Email)
-		if err := models.CreateUser(h.DB, userInfo.Email, userInfo.Name, models.AdminRole, false); err != nil {
-			return models.User{}, err
-		}
-
-		user, err = models.GetUserByEmail(h.DB, userInfo.Email)
-		if err != nil {
-			return models.User{}, err
-		}
-		return user, nil
-	}
-
-	return models.User{}, ErrUnauthorizedUser
+	return h.findOrProvisionUser(strings.ToLower(strings.TrimSpace(userInfo.Email)), userInfo.Name, false)
 }
 
-func createSession(w http.ResponseWriter, r *http.Request, user models.User) error {
+func createSession(w http.ResponseWriter, r *http.Request, user *models.User) error {
 	// Invalidate any existing session to prevent session fixation
 	if oldSession, err := store.Get(r, "session-name"); err == nil {
 		oldSession.Options.MaxAge = -1

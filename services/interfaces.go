@@ -27,8 +27,8 @@ type SlackServiceInterface interface {
 	IsReady() bool
 	GetConversations() ([]interface{}, error) // Using interface{} to avoid importing slack types in interface
 	SendAlert(channelID, message string) error
-	SendSlackMessage(channelID, alertType, slaLabel string, ticket zendesk.Ticket, slaInfo *SLAInfo, alertTag string, color string) error
-	SendSlackMessageWithClient(channelID, alertType, slaLabel string, ticket zendesk.Ticket, slaInfo *SLAInfo, alertTag string, color string, zc *ZendeskClient) error
+	SendSlackMessage(channelID, alertType, slaLabel string, ticket *zendesk.Ticket, slaInfo *SLAInfo, alertTag string, color string) error
+	SendSlackMessageWithClient(channelID, alertType, slaLabel string, ticket *zendesk.Ticket, slaInfo *SLAInfo, alertTag string, color string, zc *ZendeskClient) error
 	GetUserIDByEmail(email string) (string, error)
 	StartSocketMode(ctx context.Context)
 }

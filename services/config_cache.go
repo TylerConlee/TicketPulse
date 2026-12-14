@@ -118,9 +118,13 @@ func (c *ConfigCache) Preload(keys []string) error {
 // PreloadZendeskConfig loads all Zendesk-related configuration into the cache.
 func (c *ConfigCache) PreloadZendeskConfig() error {
 	return c.Preload([]string{
-		"zendesk_subdomain",
-		"zendesk_email",
-		"zendesk_api_key",
+		CfgZendeskSubdomain,
+		CfgZendeskAuthMode,
+		CfgZendeskOAuthClientID,
+		CfgZendeskOAuthClientSecret,
+		CfgZendeskOAuthScope,
+		CfgZendeskEmail,
+		CfgZendeskAPIKey,
 	})
 }
 

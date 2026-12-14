@@ -33,7 +33,7 @@ func (zc *ZendeskClient) SearchTicketsWithActiveSLA() ([]zendesk.Ticket, map[int
 	params.Set("query", query)
 	params.Set("include", "tickets(slas)")
 
-	endpoint := fmt.Sprintf("https://%s.zendesk.com/api/v2/search.json?%s", zc.Subdomain, params.Encode())
+	endpoint := zc.apiURL("/api/v2/search.json?" + params.Encode())
 	logging.Debug(logging.AreaZendesk, "SearchTicketsWithActiveSLA: query=%q endpoint=%s", query, endpoint)
 
 	page := 0
@@ -43,15 +43,13 @@ func (zc *ZendeskClient) SearchTicketsWithActiveSLA() ([]zendesk.Ticket, map[int
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to create request: %w", err)
 		}
-		req.SetBasicAuth(zc.Email+"/token", zc.APIToken)
 		req.Header.Set("Content-Type", "application/json")
 
 		logging.Debug(logging.AreaZendesk, "SearchTicketsWithActiveSLA: fetching page %d", page)
-		resp, err := zc.httpClient.Do(req)
+		resp, err := zc.doBuffered(req)
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to perform request: %w", err)
 		}
-		defer resp.Body.Close()
 
 		logging.Debug(logging.AreaZendesk, "SearchTicketsWithActiveSLA: response status=%s", resp.Status)
 
@@ -82,20 +80,21 @@ func (zc *ZendeskClient) SearchTicketsWithActiveSLA() ([]zendesk.Ticket, map[int
 		logging.Debug(logging.AreaZendesk, "SearchTicketsWithActiveSLA: page %d returned %d results, next_page=%q",
 			page, len(result.Results), result.NextPage)
 
-		for _, ticketResult := range result.Results {
+		for idx := range result.Results {
+			ticketResult := &result.Results[idx]
 			allTickets = append(allTickets, ticketResult.Ticket)
 			if len(ticketResult.SLAMetrics.PolicyMetrics) > 0 {
-				slaData[ticketResult.Ticket.ID] = SLAInfo{
+				slaData[ticketResult.ID] = SLAInfo{
 					PolicyMetrics: ticketResult.SLAMetrics.PolicyMetrics,
 				}
 				logging.Debug(logging.AreaZendesk, "Ticket #%d: found %d SLA policy metrics",
-					ticketResult.Ticket.ID, len(ticketResult.SLAMetrics.PolicyMetrics))
+					ticketResult.ID, len(ticketResult.SLAMetrics.PolicyMetrics))
 				for i, m := range ticketResult.SLAMetrics.PolicyMetrics {
 					logging.Debug(logging.AreaZendesk, "  Ticket #%d metric[%d]: metric=%q stage=%q breach_at=%s",
-						ticketResult.Ticket.ID, i, m.Metric, m.Stage, m.BreachAt.Format(time.RFC3339))
+						ticketResult.ID, i, m.Metric, m.Stage, m.BreachAt.Format(time.RFC3339))
 				}
 			} else {
-				logging.Debug(logging.AreaZendesk, "Ticket #%d: no SLA policy metrics in response", ticketResult.Ticket.ID)
+				logging.Debug(logging.AreaZendesk, "Ticket #%d: no SLA policy metrics in response", ticketResult.ID)
 			}
 		}
 
@@ -115,7 +114,7 @@ func (zc *ZendeskClient) SearchNewOrUpdatedTickets(since time.Time) ([]zendesk.T
 	params := url.Values{}
 	params.Set("query", query)
 
-	endpoint := fmt.Sprintf("https://%s.zendesk.com/api/v2/search.json?%s", zc.Subdomain, params.Encode())
+	endpoint := zc.apiURL("/api/v2/search.json?" + params.Encode())
 	logging.Debug(logging.AreaZendesk, "SearchNewOrUpdatedTickets: since=%s query=%q", since.Format(time.RFC3339), query)
 
 	page := 0
@@ -125,14 +124,12 @@ func (zc *ZendeskClient) SearchNewOrUpdatedTickets(since time.Time) ([]zendesk.T
 		if err != nil {
 			return nil, fmt.Errorf("failed to create request: %w", err)
 		}
-		req.SetBasicAuth(zc.Email+"/token", zc.APIToken)
 		req.Header.Set("Content-Type", "application/json")
 
-		resp, err := zc.httpClient.Do(req)
+		resp, err := zc.doBuffered(req)
 		if err != nil {
 			return nil, fmt.Errorf("failed to perform request: %w", err)
 		}
-		defer resp.Body.Close()
 
 		logging.Debug(logging.AreaZendesk, "SearchNewOrUpdatedTickets: page %d status=%s", page, resp.Status)
 
@@ -149,7 +146,8 @@ func (zc *ZendeskClient) SearchNewOrUpdatedTickets(since time.Time) ([]zendesk.T
 		}
 
 		logging.Debug(logging.AreaZendesk, "SearchNewOrUpdatedTickets: page %d returned %d tickets", page, len(result.Results))
-		for _, t := range result.Results {
+		for i := range result.Results {
+			t := &result.Results[i]
 			logging.Debug(logging.AreaZendesk, "  Ticket #%d: subject=%q status=%s updated=%s tags=%v",
 				t.ID, t.Subject, t.Status, t.UpdatedAt.Format(time.RFC3339), t.Tags)
 		}
@@ -170,21 +168,19 @@ func (zc *ZendeskClient) GetTicketsAssignedToUser(userID int64, since time.Time)
 	params := url.Values{}
 	params.Set("query", query)
 
-	endpoint := fmt.Sprintf("https://%s.zendesk.com/api/v2/search.json?%s", zc.Subdomain, params.Encode())
+	endpoint := zc.apiURL("/api/v2/search.json?" + params.Encode())
 
 	for endpoint != "" {
 		req, err := http.NewRequestWithContext(context.Background(), "GET", endpoint, nil)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create request: %w", err)
 		}
-		req.SetBasicAuth(zc.Email+"/token", zc.APIToken)
 		req.Header.Set("Content-Type", "application/json")
 
-		resp, err := zc.httpClient.Do(req)
+		resp, err := zc.doBuffered(req)
 		if err != nil {
 			return nil, fmt.Errorf("failed to perform request: %w", err)
 		}
-		defer resp.Body.Close()
 
 		if resp.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("failed to search tickets: received status %s", resp.Status)
@@ -212,20 +208,19 @@ func (zc *ZendeskClient) GetUserByEmail(email string) (*zendesk.User, error) {
 	params := url.Values{}
 	params.Set("query", query)
 
-	endpoint := fmt.Sprintf("https://%s.zendesk.com/api/v2/search.json?%s", zc.Subdomain, params.Encode())
+	endpoint := zc.apiURL("/api/v2/search.json?" + params.Encode())
 
 	req, err := http.NewRequestWithContext(context.Background(), "GET", endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.SetBasicAuth(zc.Email+"/token", zc.APIToken)
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := zc.httpClient.Do(req)
+	resp, err := zc.do(req)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("zendesk returned status %s", resp.Status)
@@ -251,20 +246,19 @@ func (zc *ZendeskClient) GetCSATRatingsForUser(userID int64, since time.Time) ([
 	params := url.Values{}
 	params.Set("query", query)
 
-	endpoint := fmt.Sprintf("https://%s.zendesk.com/api/v2/search.json?%s", zc.Subdomain, params.Encode())
+	endpoint := zc.apiURL("/api/v2/search.json?" + params.Encode())
 
 	req, err := http.NewRequestWithContext(context.Background(), "GET", endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.SetBasicAuth(zc.Email+"/token", zc.APIToken)
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := zc.httpClient.Do(req)
+	resp, err := zc.do(req)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("zendesk returned status %s", resp.Status)
@@ -379,14 +373,15 @@ func calculatePreviousWorkDayEnd(workDayStart, workDayEnd time.Time, timezone st
 	// If we're before today's work day start, previous work day ended yesterday
 	// If we're after today's work day start but before work day end, previous work day ended at start of today
 	// If we're after today's work day end, previous work day ended at end of today
-	if now.Before(todayWorkDayStart) {
+	switch {
+	case now.Before(todayWorkDayStart):
 		// Previous work day ended yesterday at work day end time
 		yesterday := today.AddDate(0, 0, -1)
 		return time.Date(yesterday.Year(), yesterday.Month(), yesterday.Day(), endHour, endMinute, 0, 0, loc), nil
-	} else if now.Before(todayWorkDayEnd) {
+	case now.Before(todayWorkDayEnd):
 		// Previous work day ended at the start of today
 		return todayWorkDayStart, nil
-	} else {
+	default:
 		// Previous work day ended at the end of today
 		return todayWorkDayEnd, nil
 	}
@@ -400,10 +395,11 @@ func filterTicketsByTags(tickets []zendesk.Ticket, userTags []string) []zendesk.
 		tagMap[tag] = true
 	}
 
-	for _, ticket := range tickets {
+	for i := range tickets {
+		ticket := &tickets[i]
 		for _, ticketTag := range ticket.Tags {
 			if tagMap[ticketTag] {
-				filteredTickets = append(filteredTickets, ticket)
+				filteredTickets = append(filteredTickets, *ticket)
 				break
 			}
 		}
@@ -415,10 +411,11 @@ func filterTicketsByTags(tickets []zendesk.Ticket, userTags []string) []zendesk.
 // filterUnreadTickets filters unread tickets (those updated but not by the user).
 func filterUnreadTickets(tickets []zendesk.Ticket, userEmail string) []zendesk.Ticket {
 	var unreadTickets []zendesk.Ticket
-	for _, ticket := range tickets {
+	for i := range tickets {
+		ticket := &tickets[i]
 		email, _ := ticket.Via.Source.From["address"].(string)
 		if email != userEmail {
-			unreadTickets = append(unreadTickets, ticket)
+			unreadTickets = append(unreadTickets, *ticket)
 		}
 	}
 	return unreadTickets
@@ -428,12 +425,13 @@ func filterUnreadTickets(tickets []zendesk.Ticket, userEmail string) []zendesk.T
 func filterTicketsWithActiveSLA(tickets []zendesk.Ticket, slaData map[int64]SLAInfo) []zendesk.Ticket {
 	var activeSLATickets []zendesk.Ticket
 
-	for _, ticket := range tickets {
+	for i := range tickets {
+		ticket := &tickets[i]
 		if slaInfo, exists := slaData[ticket.ID]; exists {
 			// Check if any of the SLA metrics for the ticket are active
 			for _, metric := range slaInfo.PolicyMetrics {
 				if metric.Stage == "active" {
-					activeSLATickets = append(activeSLATickets, ticket)
+					activeSLATickets = append(activeSLATickets, *ticket)
 					break // No need to check further if we found an active SLA
 				}
 			}
@@ -446,13 +444,14 @@ func filterTicketsWithActiveSLA(tickets []zendesk.Ticket, slaData map[int64]SLAI
 func compileSummaryMessage(userName string, unreadTickets, openTicketsWithSLA []zendesk.Ticket, csatRatings []SatisfactionRating, since time.Time) string {
 	var sb strings.Builder
 
-	sb.WriteString(fmt.Sprintf("Hello %s! Here's your Daily Summary for %s:\n\n", userName, time.Now().Format("January 2, 2006")))
+	fmt.Fprintf(&sb, "Hello %s! Here's your Daily Summary for %s:\n\n", userName, time.Now().Format("January 2, 2006"))
 
 	// Unread Tickets
 	if len(unreadTickets) > 0 {
-		sb.WriteString(fmt.Sprintf("You have %d unread tickets that were updated since %s:\n", len(unreadTickets), since.Format("January 2, 2006 15:04")))
-		for _, ticket := range unreadTickets {
-			sb.WriteString(fmt.Sprintf("- <%s|%s> (ID: %d)\n  %s\n", ticket.URL, ticket.Subject, ticket.ID, truncateDescription(ticket.Description, 30)))
+		fmt.Fprintf(&sb, "You have %d unread tickets that were updated since %s:\n", len(unreadTickets), since.Format("January 2, 2006 15:04"))
+		for i := range unreadTickets {
+			ticket := &unreadTickets[i]
+			fmt.Fprintf(&sb, "- <%s|%s> (ID: %d)\n  %s\n", ticket.URL, ticket.Subject, ticket.ID, truncateDescription(ticket.Description, 30))
 		}
 	} else {
 		sb.WriteString("No unread tickets since the end of your previous work day.\n")
@@ -460,9 +459,10 @@ func compileSummaryMessage(userName string, unreadTickets, openTicketsWithSLA []
 
 	// Open Tickets with Active SLAs
 	if len(openTicketsWithSLA) > 0 {
-		sb.WriteString(fmt.Sprintf("\nYou have %d open tickets with active SLAs:\n", len(openTicketsWithSLA)))
-		for _, ticket := range openTicketsWithSLA {
-			sb.WriteString(fmt.Sprintf("- <%s|%s> (ID: %d)\n  %s\n", ticket.URL, ticket.Subject, ticket.ID, truncateDescription(ticket.Description, 30)))
+		fmt.Fprintf(&sb, "\nYou have %d open tickets with active SLAs:\n", len(openTicketsWithSLA))
+		for i := range openTicketsWithSLA {
+			ticket := &openTicketsWithSLA[i]
+			fmt.Fprintf(&sb, "- <%s|%s> (ID: %d)\n  %s\n", ticket.URL, ticket.Subject, ticket.ID, truncateDescription(ticket.Description, 30))
 		}
 	} else {
 		sb.WriteString("\nNo open tickets with active SLAs.\n")
@@ -470,9 +470,9 @@ func compileSummaryMessage(userName string, unreadTickets, openTicketsWithSLA []
 
 	// CSAT Ratings
 	if len(csatRatings) > 0 {
-		sb.WriteString(fmt.Sprintf("\nYou received %d new CSAT reviews:\n", len(csatRatings)))
+		fmt.Fprintf(&sb, "\nYou received %d new CSAT reviews:\n", len(csatRatings))
 		for _, rating := range csatRatings {
-			sb.WriteString(fmt.Sprintf("- %s\n", rating.Comment))
+			fmt.Fprintf(&sb, "- %s\n", rating.Comment)
 		}
 	} else {
 		sb.WriteString("\nNo new CSAT reviews since the end of your previous work day.\n")

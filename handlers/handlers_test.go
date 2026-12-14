@@ -27,7 +27,7 @@ func init() {
 
 func TestNewAppHandler(t *testing.T) {
 	database := setupHandlersTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	handler := NewAppHandler(database, nil, nil)
 
@@ -37,7 +37,7 @@ func TestNewAppHandler(t *testing.T) {
 
 func TestNewAppHandlerWithServices(t *testing.T) {
 	database := setupHandlersTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	mockSlack := new(mocks.MockSlackService)
 	mockZendesk := new(mocks.MockZendeskClient)
@@ -66,10 +66,8 @@ func TestGetUserIDFromContext(t *testing.T) {
 			expectedOk:     true,
 		},
 		{
-			name: "No user ID in context",
-			contextSetup: func() context.Context {
-				return context.Background()
-			},
+			name:           "No user ID in context",
+			contextSetup:   context.Background,
 			expectedUserID: 0,
 			expectedOk:     false,
 		},
@@ -103,7 +101,7 @@ func TestGetUserIDFromContext(t *testing.T) {
 func TestAuthMiddleware_NoSession(t *testing.T) {
 	protectedHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte("protected content"))
+		_, _ = w.Write([]byte("protected content"))
 	})
 
 	wrappedHandler := AuthMiddleware(protectedHandler)
@@ -121,7 +119,7 @@ func TestPackageLevelAuthMiddleware_NoSession(t *testing.T) {
 	// Test the package-level AuthMiddleware function
 	protectedHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte("protected content"))
+		_, _ = w.Write([]byte("protected content"))
 	})
 
 	// Wrap with package-level auth middleware
@@ -142,7 +140,7 @@ func TestPackageLevelAdminMiddleware_NoSession(t *testing.T) {
 	// Test the package-level AdminMiddleware function
 	adminHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte("admin content"))
+		_, _ = w.Write([]byte("admin content"))
 	})
 
 	// Wrap with package-level admin middleware
@@ -203,7 +201,7 @@ func TestIsValidEmail(t *testing.T) {
 
 func TestLogoutHandler(t *testing.T) {
 	database := setupHandlersTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 	handler := NewAppHandler(database, nil, nil)
 
 	rec := httptest.NewRecorder()
@@ -226,7 +224,7 @@ func TestLogoutHandler(t *testing.T) {
 
 func TestLogoutHandler_RejectsGET(t *testing.T) {
 	database := setupHandlersTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 	handler := NewAppHandler(database, nil, nil)
 
 	req := httptest.NewRequest("GET", "/logout", nil)
@@ -273,7 +271,7 @@ func TestValidateWorkDaysJSON(t *testing.T) {
 
 func TestGetCurrentUser_NoSession(t *testing.T) {
 	database := setupHandlersTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 	handler := NewAppHandler(database, nil, nil)
 
 	req := httptest.NewRequest("GET", "/", nil)
@@ -285,7 +283,7 @@ func TestGetCurrentUser_NoSession(t *testing.T) {
 
 func TestGetCurrentUser_ValidSession(t *testing.T) {
 	database := setupHandlersTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := models.CreateUser(database, "test@example.com", "Test User", models.AdminRole, false)
 	require.NoError(t, err)
@@ -324,7 +322,7 @@ func TestWriteJSON_Error(t *testing.T) {
 
 func TestAuthMiddleware_WithValidSession(t *testing.T) {
 	database := setupHandlersTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := models.CreateUser(database, "test@example.com", "Test User", models.AdminRole, false)
 	require.NoError(t, err)
@@ -352,7 +350,7 @@ func TestAuthMiddleware_WithValidSession(t *testing.T) {
 
 func TestAdminMiddleware_NonAdminRole(t *testing.T) {
 	database := setupHandlersTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := models.CreateUser(database, "agent@example.com", "Agent", models.AgentRole, false)
 	require.NoError(t, err)
@@ -374,7 +372,7 @@ func TestAdminMiddleware_NonAdminRole(t *testing.T) {
 
 func TestAdminMiddleware_AdminRole(t *testing.T) {
 	database := setupHandlersTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := models.CreateUser(database, "admin@example.com", "Admin", models.AdminRole, false)
 	require.NoError(t, err)

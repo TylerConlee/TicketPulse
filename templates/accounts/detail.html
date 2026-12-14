@@ -1,0 +1,173 @@
+{{define "content"}}
+{{$a := .Account}}
+<div class="space-y-5">
+  <a href="/accounts" class="text-sm text-gray-500 hover:text-gray-700">&larr; All accounts</a>
+
+  <!-- Header -->
+  <div class="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
+    <div class="flex flex-wrap items-start justify-between gap-4">
+      <div>
+        <div class="flex items-center gap-2">
+          <h2 class="text-xl font-semibold text-gray-900">{{$a.Name}}</h2>
+          {{if $a.Watched}}<span class="text-amber-500 text-lg" title="Watched">&#9733;</span>{{end}}
+        </div>
+        <p class="mt-1 text-sm text-gray-500">
+          {{if $a.Tier}}{{$a.Tier}} &middot; {{end}}
+          <a class="text-brand-600 hover:underline" target="_blank" rel="noopener" href="{{orgURL .Subdomain $a.OrgID}}">Open in Zendesk</a>
+        </p>
+      </div>
+      <div class="text-right">
+        <p class="text-4xl font-semibold tabular-nums {{if eq $a.Health.Band "healthy"}}text-green-700{{else if eq $a.Health.Band "watch"}}text-amber-700{{else}}text-red-700{{end}}">{{$a.Health.Score}}</p>
+        <p class="text-xs font-semibold uppercase tracking-wide {{if eq $a.Health.Band "healthy"}}text-green-700{{else if eq $a.Health.Band "watch"}}text-amber-700{{else}}text-red-700{{end}}">{{if eq $a.Health.Band "healthy"}}Healthy{{else if eq $a.Health.Band "watch"}}Watch{{else}}At risk{{end}}</p>
+      </div>
+    </div>
+
+    <dl class="mt-5 grid grid-cols-2 md:grid-cols-5 gap-4 text-sm">
+      <div>
+        <dt class="text-gray-500">Renewal</dt>
+        <dd class="mt-0.5 font-medium {{if $a.Health.RenewalAtRisk}}text-red-700{{else if $a.Health.InRenewal}}text-brand-700{{else}}text-gray-900{{end}}">
+          {{if ge $a.Health.DaysToRenewal 0}}{{$a.Health.DaysToRenewal}} days <span class="font-normal text-gray-500">({{$a.RenewalDate}})</span>
+          {{else if $a.RenewalDate}}{{$a.RenewalDate}}{{else}}<span class="text-gray-400 font-normal">{{if .Settings.RenewalDateField}}Not set{{else}}Field not mapped{{end}}</span>{{end}}
+        </dd>
+        {{if $a.Health.RenewalAtRisk}}<dd class="text-xs text-red-600 mt-0.5">Renewal at risk</dd>{{else if $a.Health.InRenewal}}<dd class="text-xs text-brand-600 mt-0.5">In renewal window</dd>{{end}}
+      </div>
+      <div><dt class="text-gray-500">Contract value</dt><dd class="mt-0.5 font-medium text-gray-900">{{money $a.ContractValue}}</dd></div>
+      <div><dt class="text-gray-500">Open tickets</dt><dd class="mt-0.5 font-medium text-gray-900">{{$a.Activity.OpenTickets}}{{if $a.Activity.UrgentOpen}} <span class="text-red-600 font-normal">({{$a.Activity.UrgentOpen}} high/urgent)</span>{{end}}</dd></div>
+      <div><dt class="text-gray-500">Last ticket</dt><dd class="mt-0.5 font-medium text-gray-900">{{if eq $a.Health.DaysSinceLast 0}}Today{{else if eq $a.Health.DaysSinceLast 1}}Yesterday{{else if gt $a.Health.DaysSinceLast 1}}{{$a.Health.DaysSinceLast}} days ago{{else}}<span class="text-gray-400 font-normal">None</span>{{end}}</dd></div>
+      <div>
+        <dt class="text-gray-500">Owner</dt>
+        {{if eq .User.Role "admin"}}
+        <dd class="mt-0.5">
+          <form method="POST" action="/accounts/{{$a.OrgID}}/owner" class="flex items-center gap-1">
+            {{.CSRFField}}
+            <select name="owner_user_id" class="rounded-lg border border-gray-300 px-2 py-1 text-sm max-w-[11rem]" data-autosubmit>
+              <option value="">{{if $a.OwnerRef}}{{if $a.OwnerUserID.Valid}}Use Zendesk field ({{$a.OwnerRef}}){{else}}{{$a.OwnerName}} (Zendesk){{end}}{{else}}Unassigned{{end}}</option>
+              {{range .Users}}<option value="{{.ID}}" {{if and $a.OwnerUserID.Valid (eq (printf "%d" $a.OwnerUserID.Int64) (printf "%d" .ID))}}selected{{end}}>{{.Name}}</option>{{end}}
+            </select>
+          </form>
+        </dd>
+        {{else}}
+        <dd class="mt-0.5 font-medium text-gray-900">{{if $a.OwnerName}}{{$a.OwnerName}}{{else}}<span class="text-gray-400 font-normal">Unassigned</span>{{end}}</dd>
+        {{end}}
+      </div>
+    </dl>
+  </div>
+
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+    <!-- Score breakdown -->
+    <div class="bg-white rounded-xl border border-gray-200 shadow-sm">
+      <div class="px-5 py-3 border-b border-gray-100"><h3 class="text-sm font-semibold text-gray-900">Why this score</h3></div>
+      <ul class="p-5 space-y-3 text-sm">
+        <li class="flex justify-between text-gray-500"><span>Starting score</span><span class="tabular-nums">100</span></li>
+        {{range $a.Health.Signals}}
+        <li class="flex justify-between gap-3">
+          <span><span class="text-gray-900">{{.Label}}</span><br><span class="text-xs text-gray-500">{{.Detail}}</span></span>
+          <span class="tabular-nums font-medium {{if lt .Points 0}}text-red-700{{else}}text-green-700{{end}}">{{if gt .Points 0}}+{{end}}{{.Points}}</span>
+        </li>
+        {{else}}
+        <li class="text-gray-500">No risk signals. Nothing has lowered this account's score.</li>
+        {{end}}
+        <li class="flex justify-between pt-3 border-t border-gray-100 font-semibold"><span>Score</span><span class="tabular-nums">{{$a.Health.Score}}</span></li>
+      </ul>
+    </div>
+
+    <!-- Trends -->
+    <div class="bg-white rounded-xl border border-gray-200 shadow-sm lg:col-span-2">
+      <div class="px-5 py-3 border-b border-gray-100"><h3 class="text-sm font-semibold text-gray-900">Trends</h3></div>
+      <div class="p-5 grid grid-cols-1 md:grid-cols-2 gap-5">
+        <div>
+          <p class="text-xs font-medium text-gray-500 mb-2">Health, last 90 days</p>
+          {{if .HasHistory}}<div class="h-44"><canvas id="healthChart"></canvas></div>
+          {{else}}<p class="h-44 flex items-center justify-center text-sm text-gray-400 bg-gray-50 rounded-lg">A trend appears after a couple of days of scoring.</p>{{end}}
+        </div>
+        <div>
+          <p class="text-xs font-medium text-gray-500 mb-2">Tickets created per week</p>
+          <div class="h-44"><canvas id="volumeChart"></canvas></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+    <!-- Recent tickets (live) -->
+    <div class="bg-white rounded-xl border border-gray-200 shadow-sm lg:col-span-2">
+      <div class="px-5 py-3 border-b border-gray-100"><h3 class="text-sm font-semibold text-gray-900">Recent tickets</h3></div>
+      {{if .TicketsError}}<p class="px-5 py-4 text-sm text-red-600">{{.TicketsError}}</p>{{end}}
+      <ul class="divide-y divide-gray-100">
+        {{range .Tickets}}
+        <li class="px-5 py-2.5 flex items-center justify-between gap-3 text-sm">
+          <a class="min-w-0 truncate text-gray-900 hover:text-brand-700" target="_blank" rel="noopener" href="{{ticketURL $.Subdomain .ID}}"><span class="text-gray-400">#{{.ID}}</span> {{.Subject}}</a>
+          <span class="shrink-0 flex items-center gap-2">
+            {{if or (eq .Priority "urgent") (eq .Priority "high")}}<span class="px-1.5 py-0.5 rounded text-xs bg-red-50 text-red-700">{{.Priority}}</span>{{end}}
+            <span class="px-1.5 py-0.5 rounded text-xs bg-gray-100 text-gray-700">{{.Status}}</span>
+            <span class="text-xs text-gray-400 w-20 text-right">{{ago .UpdatedAt}}</span>
+          </span>
+        </li>
+        {{else}}
+        {{if not .TicketsError}}<li class="px-5 py-6 text-center text-sm text-gray-500">No tickets.</li>{{end}}
+        {{end}}
+      </ul>
+    </div>
+
+    <!-- Watch settings -->
+    <div class="bg-white rounded-xl border border-gray-200 shadow-sm">
+      <div class="px-5 py-3 border-b border-gray-100"><h3 class="text-sm font-semibold text-gray-900">Watch this account</h3></div>
+      <form method="POST" action="/accounts/{{$a.OrgID}}/watch" class="p-5 space-y-4 text-sm">
+        {{.CSRFField}}
+        <label class="flex items-start gap-2">
+          <input type="hidden" name="watched" value="false">
+          <input type="checkbox" name="watched" value="true" {{if $a.Watched}}checked{{end}} class="mt-0.5 rounded border-gray-300">
+          <span>Alert in Slack on every new ticket, a health drop of {{.Settings.HealthDropThreshold}}+ points in a week, or {{.Settings.SilenceDays}}+ days of silence.</span>
+        </label>
+        <div>
+          <label for="channel_id" class="block text-xs font-medium text-gray-500 mb-1">Channel</label>
+          <select name="channel_id" id="channel_id" class="w-full rounded-lg border border-gray-300 px-2 py-1.5 text-sm" data-channel-select>
+            <option value="" data-name="">{{if .Settings.AlertChannelName}}Default (#{{.Settings.AlertChannelName}}){{else}}Default CS channel (not set){{end}}</option>
+            {{range .SlackChannels}}<option value="{{.ID}}" data-name="{{.Name}}" {{if eq .ID $a.WatchChannelID}}selected{{end}}>#{{.Name}}</option>{{end}}
+            {{if and $a.WatchChannelID (not .SlackChannels)}}<option value="{{$a.WatchChannelID}}" data-name="{{$a.WatchChannelName}}" selected>#{{$a.WatchChannelName}}</option>{{end}}
+          </select>
+          <input type="hidden" name="channel_name" value="{{$a.WatchChannelName}}">
+        </div>
+        <button class="px-4 py-2 rounded-lg bg-brand-600 text-white text-sm font-medium hover:bg-brand-700">Save</button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script nonce="{{.CSPNonce}}">
+(function () {
+  document.querySelectorAll('[data-autosubmit]').forEach(function (el) {
+    el.addEventListener('change', function () { el.form.submit(); });
+  });
+  document.querySelectorAll('[data-channel-select]').forEach(function (sel) {
+    sel.addEventListener('change', function () {
+      var opt = sel.options[sel.selectedIndex];
+      sel.form.querySelector('input[name="channel_name"]').value = opt.getAttribute('data-name') || '';
+    });
+  });
+  if (typeof Chart === 'undefined') return;
+  var history = JSON.parse({{.HealthHistoryJSON}});
+  var weekly = JSON.parse({{.WeeklyJSON}});
+  var axis = { grid: { display: false }, ticks: { font: { size: 10 }, maxTicksLimit: 6 } };
+  var hc = document.getElementById('healthChart');
+  if (hc && history.length) {
+    new Chart(hc, {
+      type: 'line',
+      data: { labels: history.map(function (p) { return p.Date; }),
+              datasets: [{ data: history.map(function (p) { return p.Score; }), borderColor: '#A21CAF', backgroundColor: 'rgba(162,28,175,0.08)', fill: true, tension: 0.25, pointRadius: 0 }] },
+      options: { maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: axis, y: { min: 0, max: 100, ticks: { font: { size: 10 }, stepSize: 20 } } } }
+    });
+  }
+  var vc = document.getElementById('volumeChart');
+  if (vc) {
+    new Chart(vc, {
+      type: 'bar',
+      data: { labels: weekly.map(function (w) { return w.Week; }),
+              datasets: [{ data: weekly.map(function (w) { return w.Count; }), backgroundColor: '#E879F9', borderRadius: 3 }] },
+      options: { maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: axis, y: { beginAtZero: true, ticks: { font: { size: 10 }, precision: 0 } } } }
+    });
+  }
+})();
+</script>
+{{end}}

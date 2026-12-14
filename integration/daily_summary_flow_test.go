@@ -30,7 +30,7 @@ func createDailySummaryTestUser(t *testing.T, database *db.SQLDatabase, email st
 // TestDailySummaryLogDeduplication tests that daily summaries are only sent once per day
 func TestDailySummaryLogDeduplication(t *testing.T) {
 	database := setupDailySummaryTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	user := createDailySummaryTestUser(t, database, "test@example.com")
 	ctx := context.Background()
@@ -54,7 +54,7 @@ func TestDailySummaryLogDeduplication(t *testing.T) {
 // TestDailySummaryLogDifferentDays tests that summaries can be sent on different days
 func TestDailySummaryLogDifferentDays(t *testing.T) {
 	database := setupDailySummaryTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	user := createDailySummaryTestUser(t, database, "test@example.com")
 	ctx := context.Background()
@@ -83,7 +83,7 @@ func TestDailySummaryLogDifferentDays(t *testing.T) {
 // TestUserWorkDaySettings tests the work day settings update workflow
 func TestUserWorkDaySettings(t *testing.T) {
 	database := setupDailySummaryTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	user := createDailySummaryTestUser(t, database, "test@example.com")
 
@@ -111,7 +111,7 @@ func TestUserWorkDaySettings(t *testing.T) {
 // TestUserSummaryFilterSettings tests the summary filter settings workflow
 func TestUserSummaryFilterSettings(t *testing.T) {
 	database := setupDailySummaryTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	user := createDailySummaryTestUser(t, database, "test@example.com")
 
@@ -133,7 +133,7 @@ func TestUserSummaryFilterSettings(t *testing.T) {
 // TestGetUsersWithDailySummaryEnabled tests retrieving users with daily summary enabled
 func TestGetUsersWithDailySummaryEnabled(t *testing.T) {
 	database := setupDailySummaryTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	// Create users with different daily summary settings
 	err := models.CreateUser(database, "enabled1@example.com", "Enabled User 1", models.AdminRole, true)
@@ -161,7 +161,7 @@ func TestGetUsersWithDailySummaryEnabled(t *testing.T) {
 // TestDailySummaryWithTagAlerts tests the relationship between daily summary and tag alerts
 func TestDailySummaryWithTagAlerts(t *testing.T) {
 	database := setupDailySummaryTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	user := createDailySummaryTestUser(t, database, "test@example.com")
 
@@ -200,12 +200,12 @@ func TestDailySummaryWithTagAlerts(t *testing.T) {
 // TestSchedulerTimingLogic tests the timing comparison logic used in the scheduler
 func TestSchedulerTimingLogic(t *testing.T) {
 	tests := []struct {
-		name           string
-		currentHour    int
-		currentMinute  int
-		targetHour     int
-		targetMinute   int
-		shouldTrigger  bool
+		name          string
+		currentHour   int
+		currentMinute int
+		targetHour    int
+		targetMinute  int
+		shouldTrigger bool
 	}{
 		{
 			name:          "Exact match",
@@ -269,7 +269,7 @@ func TestSchedulerTimingLogic(t *testing.T) {
 // TestDailySummarySettingsComplete tests the full workflow of setting up daily summary
 func TestDailySummarySettingsComplete(t *testing.T) {
 	database := setupDailySummaryTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	// Create a user with daily summary enabled
 	err := models.CreateUser(database, "complete@example.com", "Complete User", models.AdminRole, true)
@@ -316,7 +316,7 @@ func TestDailySummarySettingsComplete(t *testing.T) {
 // TestNewSchedulerService tests the scheduler service initialization
 func TestNewSchedulerService(t *testing.T) {
 	database := setupDailySummaryTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	scheduler := services.NewSchedulerService(database, nil, nil)
 	assert.NotNil(t, scheduler)
@@ -325,7 +325,7 @@ func TestNewSchedulerService(t *testing.T) {
 // TestDefaultFilterModesFallback tests that default filter modes are applied correctly
 func TestDefaultFilterModesFallback(t *testing.T) {
 	database := setupDailySummaryTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	// Create user without setting filter modes
 	err := models.CreateUser(database, "nofilters@example.com", "No Filters User", models.AdminRole, true)
@@ -353,7 +353,7 @@ func TestDefaultFilterModesFallback(t *testing.T) {
 // TestUserWithNullableFields tests handling of nullable fields
 func TestUserWithNullableFields(t *testing.T) {
 	database := setupDailySummaryTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	// Create user with minimal data
 	err := models.CreateUser(database, "minimal@example.com", "Minimal User", models.AgentRole, false)

@@ -78,7 +78,8 @@ func (s *SchedulerService) checkAndSendSummaries(ctx context.Context) error {
 	}
 	var tasks []summaryTask
 
-	for _, user := range users {
+	for i := range users {
+		user := &users[i]
 		if !user.SummaryTime.Valid {
 			logging.Debug(logging.AreaScheduler, "User %s: no summary time configured, skipping", user.Email)
 			continue
@@ -116,7 +117,7 @@ func (s *SchedulerService) checkAndSendSummaries(ctx context.Context) error {
 				logging.Debug(logging.AreaScheduler, "User %s: summary already sent today, skipping", user.Email)
 				continue
 			}
-			tasks = append(tasks, summaryTask{user: user, today: today})
+			tasks = append(tasks, summaryTask{user: *user, today: today})
 		}
 	}
 
@@ -129,7 +130,8 @@ func (s *SchedulerService) checkAndSendSummaries(ctx context.Context) error {
 	sem := make(chan struct{}, maxConcurrency)
 	var wg sync.WaitGroup
 
-	for _, task := range tasks {
+	for i := range tasks {
+		task := &tasks[i]
 		wg.Add(1)
 		go func(t summaryTask) {
 			defer wg.Done()
@@ -137,7 +139,7 @@ func (s *SchedulerService) checkAndSendSummaries(ctx context.Context) error {
 			defer func() { <-sem }()
 
 			logging.Debug(logging.AreaScheduler, "User %s: sending daily summary now", t.user.Email)
-			if err := s.sendDailySummary(ctx, t.user); err != nil {
+			if err := s.sendDailySummary(ctx, &t.user); err != nil {
 				log.Printf("Failed to send daily summary to user %s: %v", t.user.Email, err)
 				return
 			}
@@ -146,7 +148,7 @@ func (s *SchedulerService) checkAndSendSummaries(ctx context.Context) error {
 				log.Printf("Failed to log daily summary for user %s: %v", t.user.Email, err)
 			}
 			logging.Debug(logging.AreaScheduler, "User %s: daily summary sent and logged successfully", t.user.Email)
-		}(task)
+		}(*task)
 	}
 
 	wg.Wait()
@@ -154,7 +156,7 @@ func (s *SchedulerService) checkAndSendSummaries(ctx context.Context) error {
 }
 
 // sendDailySummary sends a daily summary to a user
-func (s *SchedulerService) sendDailySummary(ctx context.Context, user models.User) error {
+func (s *SchedulerService) sendDailySummary(ctx context.Context, user *models.User) error {
 	// Create Zendesk client
 	zc, err := NewZendeskClient(s.db)
 	if err != nil {
@@ -170,7 +172,8 @@ func (s *SchedulerService) sendDailySummary(ctx context.Context, user models.Use
 		} else {
 			// Extract unique tags
 			tagMap := make(map[string]bool)
-			for _, alert := range tagAlerts {
+			for i := range tagAlerts {
+				alert := &tagAlerts[i]
 				if !tagMap[alert.Tag] {
 					tagMap[alert.Tag] = true
 					userTags = append(userTags, alert.Tag)

@@ -262,7 +262,7 @@ func processTickets(ctx context.Context, db db.Database, tickets []zendesk.Ticke
 			case AlertTypeNewTicket:
 				if isNewTicket(ticket) {
 					logging.Debug(logging.AreaPolling, "Ticket #%d: new_ticket -> sending alert", ticket.ID)
-					sendGenericAlert(ctx, db, alert, *ticket, slaData, slackService, zc)
+					sendGenericAlert(ctx, db, alert, ticket, slaData, slackService, zc)
 				} else {
 					if err := models.CreateSkippedAlert(ctx, db, &models.SkippedAlert{
 						TicketID:   int64(ticket.ID),
@@ -277,7 +277,7 @@ func processTickets(ctx context.Context, db db.Database, tickets []zendesk.Ticke
 			case AlertTypeTicketUpdate:
 				skipReason := shouldSendUpdateAlertWithReason(ticket, pollingState, zc)
 				if skipReason == "" {
-					sendGenericAlert(ctx, db, alert, *ticket, slaData, slackService, zc)
+					sendGenericAlert(ctx, db, alert, ticket, slaData, slackService, zc)
 				} else {
 					if err := models.CreateSkippedAlert(ctx, db, &models.SkippedAlert{
 						TicketID:   int64(ticket.ID),
@@ -290,7 +290,7 @@ func processTickets(ctx context.Context, db db.Database, tickets []zendesk.Ticke
 					}
 				}
 			case AlertTypeSLABreach, AlertTypeSLAReply, AlertTypeSLAResolution:
-				handleSLAAlerts(ctx, db, alert, *ticket, slaData, slackService, zc)
+				handleSLAAlerts(ctx, db, alert, ticket, slaData, slackService, zc)
 			}
 		}
 		processedTickets[ticket.ID] = true
@@ -332,7 +332,7 @@ func matchAlertsForTicket(ticket *zendesk.Ticket, tagIndex map[string][]models.T
 		if alert.Tag == AnyTag && conds.IsEmpty() {
 			continue // never fire on every ticket
 		}
-		if !conds.Matches(*ticket) {
+		if !conds.Matches(ticket) {
 			logging.Debug(logging.AreaTags, "Ticket #%d: rule %d (%s) conditions not met: %s", ticket.ID, alert.ID, alert.Tag, conds.Summary())
 			continue
 		}
@@ -371,7 +371,7 @@ func shouldSendUpdateAlertWithReason(ticket *zendesk.Ticket, pollingState *Polli
 	return models.SkipReasonUpdateNoEndUserComment
 }
 
-func sendGenericAlert(ctx context.Context, database db.Database, alert *models.TagAlert, ticket zendesk.Ticket, slaData map[int64]SLAInfo, slackService *SlackService, zc *ZendeskClient) {
+func sendGenericAlert(ctx context.Context, database db.Database, alert *models.TagAlert, ticket *zendesk.Ticket, slaData map[int64]SLAInfo, slackService *SlackService, zc *ZendeskClient) {
 	logAlert(alert, ticket, alert.AlertType)
 	timestamp := time.Now().Format("2006-01-02 15:04:05")
 	alertLog := models.AlertLog{
@@ -388,13 +388,13 @@ func sendGenericAlert(ctx context.Context, database db.Database, alert *models.T
 	slaInfo := slaData[ticket.ID]
 	logging.Debug(logging.AreaSlack, "Ticket #%d: sending Slack alert type=%s to channel=%s",
 		ticket.ID, alert.AlertType, alert.SlackChannelID)
-	err := slackService.SendSlackMessageWithClient(alert.SlackChannelID, alert.AlertType, "", &ticket, &slaInfo, alert.Tag, "#3498DB", zc)
+	err := slackService.SendSlackMessageWithClient(alert.SlackChannelID, alert.AlertType, "", ticket, &slaInfo, alert.Tag, "#3498DB", zc)
 	if err != nil {
 		log.Printf("Failed to send Slack message for Ticket #%d: %v", ticket.ID, err)
 	}
 }
 
-func handleSLAAlerts(ctx context.Context, database db.Database, alert *models.TagAlert, ticket zendesk.Ticket, slaData map[int64]SLAInfo, slackService *SlackService, zc *ZendeskClient) {
+func handleSLAAlerts(ctx context.Context, database db.Database, alert *models.TagAlert, ticket *zendesk.Ticket, slaData map[int64]SLAInfo, slackService *SlackService, zc *ZendeskClient) {
 	logging.Debug(logging.AreaSLA, "Ticket #%d: processing SLA alert (user alertType=%s, user=%d(%s))",
 		ticket.ID, alert.AlertType, alert.User.ID, alert.User.Email)
 
@@ -475,7 +475,7 @@ func handleSLAAlerts(ctx context.Context, database db.Database, alert *models.Ta
 		filteredSLAInfo := SLAInfo{PolicyMetrics: []SLAPolicyMetric{metric}}
 		logging.Debug(logging.AreaSlack, "Ticket #%d: sending Slack SLA alert to channel=%s type=%s label=%q",
 			ticket.ID, alert.SlackChannelID, alertType, slaLabel)
-		err := slackService.SendSlackMessageWithClient(alert.SlackChannelID, alertType, slaLabel, &ticket, &filteredSLAInfo, alert.Tag, color, zc)
+		err := slackService.SendSlackMessageWithClient(alert.SlackChannelID, alertType, slaLabel, ticket, &filteredSLAInfo, alert.Tag, color, zc)
 		if err != nil {
 			log.Printf("Failed to send Slack message for Ticket #%d: %v", ticket.ID, err)
 		}
@@ -493,7 +493,7 @@ func metricTypeToAlertType(metricType string) string {
 	}
 }
 
-func isDuplicateSLAAlert(ctx context.Context, database db.Database, alert *models.TagAlert, ticket zendesk.Ticket, alertType, metricType, label string) bool {
+func isDuplicateSLAAlert(ctx context.Context, database db.Database, alert *models.TagAlert, ticket *zendesk.Ticket, alertType, metricType, label string) bool {
 	existingAlert, err := models.GetSLAAlertCache(ctx, database, int(alert.User.ID), int(ticket.ID), alertType, metricType)
 	if err != nil {
 		logging.Debug(logging.AreaCache, "Ticket #%d: no cache entry for user=%d type=%s metric=%s -> will alert",
@@ -526,7 +526,7 @@ func isDuplicateSLAAlert(ctx context.Context, database db.Database, alert *model
 	return false
 }
 
-func cacheSLAAlert(ctx context.Context, database db.Database, alert *models.TagAlert, ticket zendesk.Ticket, alertType, metricType string, breachAt time.Time, label string) {
+func cacheSLAAlert(ctx context.Context, database db.Database, alert *models.TagAlert, ticket *zendesk.Ticket, alertType, metricType string, breachAt time.Time, label string) {
 	logEntry := models.SLAAlertCache{
 		UserID:     int64(alert.User.ID),
 		TicketID:   int64(ticket.ID),
@@ -618,7 +618,7 @@ func isUpdatedTicket(ticket *zendesk.Ticket, lastPollTime time.Time) bool {
 }
 
 // Log the alert.
-func logAlert(alert *models.TagAlert, ticket zendesk.Ticket, alertType string) {
+func logAlert(alert *models.TagAlert, ticket *zendesk.Ticket, alertType string) {
 	log.Printf("ALERT: [%s] Ticket #%d (Title: '%s') triggered an alert for tag '%s'\n",
 		alertType, ticket.ID, ticket.Subject, alert.Tag)
 }

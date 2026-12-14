@@ -56,7 +56,7 @@ func (c *RuleConditions) JSON() string {
 }
 
 // Matches reports whether a ticket satisfies the conditions.
-func (c *RuleConditions) Matches(t zendesk.Ticket) bool {
+func (c *RuleConditions) Matches(t *zendesk.Ticket) bool {
 	if len(c.OrgIDs) > 0 && !containsInt64(c.OrgIDs, t.OrganizationID) {
 		return false
 	}
@@ -162,7 +162,7 @@ func containsFold(list []string, v string) bool {
 }
 
 // RuleMatchesTicket applies a rule's tag requirement and conditions to a ticket.
-func RuleMatchesTicket(tag string, conds *RuleConditions, t zendesk.Ticket) bool {
+func RuleMatchesTicket(tag string, conds *RuleConditions, t *zendesk.Ticket) bool {
 	if tag != AnyTag {
 		found := false
 		for _, tt := range t.Tags {

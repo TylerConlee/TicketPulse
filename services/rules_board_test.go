@@ -27,14 +27,14 @@ func ticketWith(f func(*zendesk.Ticket)) zendesk.Ticket {
 
 func TestRuleConditionsMatch(t *testing.T) {
 	tk := ticketWith(nil)
-	assert.True(t, (&RuleConditions{}).Matches(tk))
-	assert.True(t, (&RuleConditions{OrgIDs: []int64{1, 77}, Priorities: []string{"High", "Urgent"}, GroupIDs: []int64{5}, Statuses: []string{"open"}}).Matches(tk))
-	assert.False(t, (&RuleConditions{OrgIDs: []int64{1}}).Matches(tk))
-	assert.False(t, (&RuleConditions{Priorities: []string{"low"}}).Matches(tk))
-	assert.False(t, (&RuleConditions{GroupIDs: []int64{6}}).Matches(tk))
-	assert.True(t, (&RuleConditions{CustomFields: []FieldCondition{{ID: 900, Value: "enterprise"}}}).Matches(tk), "case-insensitive")
-	assert.True(t, (&RuleConditions{CustomFields: []FieldCondition{{ID: 901, Value: "b"}}}).Matches(tk), "multi-select")
-	assert.False(t, (&RuleConditions{CustomFields: []FieldCondition{{ID: 902, Value: "x"}}}).Matches(tk), "missing field")
+	assert.True(t, (&RuleConditions{}).Matches(&tk))
+	assert.True(t, (&RuleConditions{OrgIDs: []int64{1, 77}, Priorities: []string{"High", "Urgent"}, GroupIDs: []int64{5}, Statuses: []string{"open"}}).Matches(&tk))
+	assert.False(t, (&RuleConditions{OrgIDs: []int64{1}}).Matches(&tk))
+	assert.False(t, (&RuleConditions{Priorities: []string{"low"}}).Matches(&tk))
+	assert.False(t, (&RuleConditions{GroupIDs: []int64{6}}).Matches(&tk))
+	assert.True(t, (&RuleConditions{CustomFields: []FieldCondition{{ID: 900, Value: "enterprise"}}}).Matches(&tk), "case-insensitive")
+	assert.True(t, (&RuleConditions{CustomFields: []FieldCondition{{ID: 901, Value: "b"}}}).Matches(&tk), "multi-select")
+	assert.False(t, (&RuleConditions{CustomFields: []FieldCondition{{ID: 902, Value: "x"}}}).Matches(&tk), "missing field")
 }
 
 func TestRuleConditionsRoundTripAndSummary(t *testing.T) {

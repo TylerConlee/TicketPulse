@@ -133,7 +133,7 @@ func (zc *ZendeskClient) PreviewRule(ctx context.Context, tag string, conds *Rul
 		for i := range out.Results {
 			t := &out.Results[i]
 			p.Scanned++
-			if RuleMatchesTicket(orDefault(tag, AnyTag), conds, *t) {
+			if RuleMatchesTicket(orDefault(tag, AnyTag), conds, t) {
 				p.Matched++
 				if len(p.Samples) < 8 {
 					ts := TicketSummary{ID: t.ID, Subject: t.Subject, Status: t.Status, Priority: t.Priority}

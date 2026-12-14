@@ -298,7 +298,7 @@ func BuildScoredAccounts(ctx context.Context, database db.Database, cfg *Custome
 		out = append(out, ScoredAccount{
 			CSAccountRow: *r,
 			Activity:     act,
-			Health:       ScoreAccount(&in, cfg.Weights, cfg.SilenceDays, now),
+			Health:       ScoreAccount(&in, &cfg.Weights, cfg.SilenceDays, now),
 			Owner:        resolveOwner(r, users),
 		})
 	}
@@ -343,7 +343,7 @@ func (s *CSService) post(channel string, blocks ...slack.Block) bool {
 	return true
 }
 
-func accountChannel(a *ScoredAccount, cfg CustomerSuccessSettings) string {
+func accountChannel(a *ScoredAccount, cfg *CustomerSuccessSettings) string {
 	if a.WatchChannelID != "" {
 		return a.WatchChannelID
 	}
@@ -373,7 +373,7 @@ func (s *CSService) alertNewTickets(ctx context.Context, cfg *CustomerSuccessSet
 		text := fmt.Sprintf(":eyes: New ticket from watched account *%s*: <%s|#%d> (%s priority). Health %d/100 (%s).",
 			a.Name, fmt.Sprintf("https://%s.zendesk.com/agent/tickets/%d", sub, t.TicketID), t.TicketID,
 			orDefault(t.Priority, "normal"), a.Health.Score, BandLabel(a.Health.Band))
-		if s.post(accountChannel(&a, *cfg), csSection(text), csAccountContext(&a)) {
+		if s.post(accountChannel(&a, cfg), csSection(text), csAccountContext(&a)) {
 			sent++
 		}
 	}
@@ -386,7 +386,7 @@ func (s *CSService) alertAccountChanges(ctx context.Context, cfg *CustomerSucces
 	weekAgo := now.AddDate(0, 0, -7)
 	for i := range accounts {
 		a := &accounts[i]
-		channel := accountChannel(a, *cfg)
+		channel := accountChannel(a, cfg)
 		relevant := a.Watched || a.Health.InRenewal
 
 		if relevant && channel != "" {

@@ -23,7 +23,7 @@ var testNow = time.Date(2026, 12, 11, 18, 0, 0, 0, time.UTC)
 
 func TestScoreAccount_HealthyByDefault(t *testing.T) {
 	r := ScoreAccount(&AccountActivity{OpenTickets: 1, Tickets30d: 2, Tickets90dBefore: 6, LastTicketAt: testNow.AddDate(0, 0, -3), HasTicketHistory: true},
-		DefaultHealthWeights(), 60, testNow)
+		defaultWeights(), 60, testNow)
 	assert.Equal(t, 100, r.Score)
 	assert.Equal(t, BandHealthy, r.Band)
 	assert.Empty(t, r.Signals)
@@ -38,7 +38,7 @@ func TestScoreAccount_RiskSignalsAndCaps(t *testing.T) {
 		SLABreaches30d: 2,                       // -12
 		Tickets30d:     12, Tickets90dBefore: 9, // spike: 12 > 2*3 -> -10
 		LastTicketAt: testNow, HasTicketHistory: true,
-	}, w, 60, testNow)
+	}, &w, 60, testNow)
 	assert.Equal(t, 100-24-10+2-12-10, r.Score)
 	assert.Equal(t, BandAtRisk, r.Band)
 	assert.True(t, r.VolumeSpike)
@@ -56,7 +56,7 @@ func TestScoreAccount_SilenceAndRenewal(t *testing.T) {
 	r := ScoreAccount(&AccountActivity{
 		LastTicketAt: testNow.AddDate(0, 0, -75), HasTicketHistory: true,
 		RenewalDate: testNow.AddDate(0, 0, 45), RenewalWindowDays: 90, UrgentOpen: 3, OpenTickets: 3,
-	}, DefaultHealthWeights(), 60, testNow)
+	}, defaultWeights(), 60, testNow)
 	assert.True(t, r.SilenceFlagged)
 	assert.Equal(t, 75, r.DaysSinceLast)
 	assert.Equal(t, 45, r.DaysToRenewal)
@@ -65,7 +65,7 @@ func TestScoreAccount_SilenceAndRenewal(t *testing.T) {
 	assert.Equal(t, BandWatch, r.Band)
 	assert.True(t, r.RenewalAtRisk)
 
-	r = ScoreAccount(&AccountActivity{RenewalDate: testNow.AddDate(0, 0, 200)}, DefaultHealthWeights(), 60, testNow)
+	r = ScoreAccount(&AccountActivity{RenewalDate: testNow.AddDate(0, 0, 200)}, defaultWeights(), 60, testNow)
 	assert.False(t, r.InRenewal)
 	assert.False(t, r.SilenceFlagged, "no history means no silence flag")
 }
@@ -281,4 +281,10 @@ func TestDigestBlocks(t *testing.T) {
 	assert.Contains(t, joined, "*1* at risk")
 	assert.Contains(t, joined, "Acme")
 	assert.NotContains(t, joined, "Globex", "healthy accounts outside renewal are left out")
+}
+
+// defaultWeights returns a fresh copy of the default weights for ScoreAccount.
+func defaultWeights() *HealthWeights {
+	w := DefaultHealthWeights()
+	return &w
 }

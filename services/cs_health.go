@@ -53,7 +53,7 @@ type HealthResult struct {
 
 // ScoreAccount computes a transparent 0-100 health score. It starts at 100 and
 // applies capped deductions per signal so one noisy factor can't zero an account.
-func ScoreAccount(a *AccountActivity, w HealthWeights, silenceDays int, now time.Time) HealthResult {
+func ScoreAccount(a *AccountActivity, w *HealthWeights, silenceDays int, now time.Time) HealthResult {
 	r := HealthResult{Score: 100, DaysToRenewal: -1, DaysSinceLast: -1}
 	add := func(key, label, detail string, pts int) {
 		if pts == 0 {

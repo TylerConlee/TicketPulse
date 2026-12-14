@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/TylerConlee/TicketPulse/buildinfo"
 	"io"
 	"log"
 	"log/slog"
@@ -90,7 +91,7 @@ func main() {
 	}
 
 	go func() {
-		slog.Info("Starting server", "addr", server.Addr)
+		slog.Info("Starting server", "addr", server.Addr, "version", buildinfo.String())
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("Server failed: %v", err)
 		}
@@ -340,7 +341,7 @@ func noDirectoryListing(next http.Handler) http.Handler {
 
 func (app *App) healthHandler(w http.ResponseWriter, r *http.Request) {
 	err := app.DB.GetDB().Ping()
-	status := map[string]string{"status": "ok"}
+	status := map[string]string{"status": "ok", "version": buildinfo.Version}
 	if err != nil {
 		slog.Error("Health check failed", "error", err)
 		w.WriteHeader(http.StatusServiceUnavailable)

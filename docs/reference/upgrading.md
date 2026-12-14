@@ -1,8 +1,12 @@
 # Upgrading
 
-Database migrations run automatically at startup. Back up the database file before upgrading, and keep `SESSION_KEY` unchanged.
+Database migrations run automatically at startup. Before any upgrade, back up the database file, keep `SESSION_KEY` unchanged, and read the section for each version you're moving past. Releases follow [semantic versioning](https://semver.org/): within one major version (1.x) an upgrade never needs you to act unless a section below says so. Release notes are on the [releases page](https://github.com/TylerConlee/TicketPulse/releases).
 
-## Upgrading to the UTC timestamps release
+## Upgrading to 1.0.0
+
+1.0.0 is the first versioned release. If you've been running the `latest` image from Docker Hub, switch to `ghcr.io/tylerconlee/ticketpulse:1` (or `tylerconlee/ticketpulse:1` on Docker Hub). `latest` now means the latest release, and the code on `main` is published as the `main` tag. Everything below applies to 1.0.0.
+
+### Timestamps move to UTC
 
 TicketPulse now stores every time in UTC and shows times in a display timezone you choose. Earlier versions wrote alert times in the server's local time but everything else in UTC, so on a server not set to UTC, time-to-acknowledge was off by the UTC offset and the daily alert log could count alerts on the wrong day.
 
@@ -13,7 +17,7 @@ TicketPulse now stores every time in UTC and shows times in a display timezone y
 - **Slack.** SLA due times in alerts now use Slack's date formatting, so each person sees them in their own Slack timezone.
 - **New migration.** `009_data_migrations` adds a small table recording one-time data conversions.
 
-## Upgrading to the OAuth and Customer Success release
+### OAuth, Sign in with Zendesk and Customer Success
 
 - **Zendesk authentication.** Existing deployments keep running on their API token in legacy mode, with a countdown banner for admins. Zendesk deactivates all API tokens on April 30, 2027. Switch to an OAuth client before then: see [Migrating from an API token](../setup/zendesk.md#migrating-from-an-api-token).
 - **Sign-in.** Google sign-in is now optional. To add Sign in with Zendesk, allow the Authorization code grant on the OAuth client and add the redirect URL (see [Sign-in](../setup/sign-in.md)).

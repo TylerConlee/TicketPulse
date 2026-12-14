@@ -103,8 +103,9 @@ main.go                   Application entry point and HTTP routing
 
 ## Docker
 
+Released images for amd64 and arm64 are on GitHub Container Registry. Pin the major version (`:1`) to get fixes and features without upgrades that need you to act. See [Deploy TicketPulse](https://tylerconlee.github.io/TicketPulse/getting-started/deploy/) for the tags, and [CHANGELOG.md](CHANGELOG.md) for what's in each release.
+
 ```bash
-docker build -t ticketpulse .
 docker run -p 8080:8080 \
   -e ZENDESK_SUBDOMAIN=... \
   -e ZENDESK_OAUTH_CLIENT_ID=... \
@@ -113,8 +114,10 @@ docker run -p 8080:8080 \
   -e SESSION_KEY=... \
   -e DB_FILEPATH=/data/ticketpulse.db \
   -v ticketpulse-data:/data \
-  ticketpulse
+  ghcr.io/tylerconlee/ticketpulse:1
 ```
+
+To build the image yourself: `make docker-build VERSION=dev`. Maintainers: see [RELEASING.md](RELEASING.md).
 
 ## Running Tests
 

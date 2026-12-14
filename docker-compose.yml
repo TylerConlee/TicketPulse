@@ -1,7 +1,9 @@
 services:
   ticketpulse:
+    # Pinned to the 1.x line: fixes and features, never a release that needs
+    # you to act. Remove the image line and keep "build: ." to build from source.
+    image: ghcr.io/tylerconlee/ticketpulse:1
     build: .
-    image: tylerconlee/ticketpulse:latest
     ports:
       - "127.0.0.1:8080:8080"
     env_file:

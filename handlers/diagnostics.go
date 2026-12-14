@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TylerConlee/TicketPulse/buildinfo"
 	"github.com/TylerConlee/TicketPulse/models"
 	"github.com/TylerConlee/TicketPulse/services"
 )
@@ -62,6 +63,9 @@ func (h *AppHandler) DiagnosticsHandler(w http.ResponseWriter, r *http.Request, 
 		"LoginActive": zd.Subdomain != "" && zd.HasOAuth(),
 	}
 	data["Health"] = health
+	if t, err := time.Parse(time.RFC3339, buildinfo.Date); err == nil {
+		data["BuildDate"] = t.UTC().Format("Jan 2, 2006")
+	}
 	data["PollStatus"] = pollStatus(health)
 	data["SlackReady"] = slackService != nil && slackService.IsReady()
 	data["SLAThresholds"] = services.ActiveSLAThresholds()

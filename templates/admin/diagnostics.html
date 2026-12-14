@@ -1,5 +1,6 @@
 {{define "content"}}
 <div class="space-y-6">
+  <p class="text-sm text-gray-500">Running TicketPulse <span class="font-medium text-gray-900">{{.Version}}</span>{{if .BuildDate}}, built {{.BuildDate}}{{end}}. Release notes: <a href="https://github.com/TylerConlee/TicketPulse/releases" class="text-brand-600 hover:text-brand-700 font-medium">GitHub releases</a>.</p>
   <!-- Connection health -->
   <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
     <div class="bg-white rounded-xl border border-gray-200 shadow-sm p-5">

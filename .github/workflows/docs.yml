@@ -1,8 +1,10 @@
 name: Docs
 
 # Checks the docs site on every pull request that touches it, and publishes it
-# to GitHub Pages when a release is published (or on demand). Publishing on
-# release keeps the site in step with the version people are running.
+# to GitHub Pages when run manually. The release workflow runs it for each
+# release with ref set to the release tag, so the site matches the version
+# people are running. It always runs on main, which the Pages environment
+# allows to deploy, and checks out the given ref.
 
 on:
   pull_request:
@@ -10,9 +12,12 @@ on:
       - "docs/**"
       - "zensical.toml"
       - ".github/workflows/docs.yml"
-  release:
-    types: [published]
   workflow_dispatch:
+    inputs:
+      ref:
+        description: Tag or branch to build the docs from (defaults to the branch this runs on)
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -26,6 +31,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
 
       - uses: actions/setup-python@v7
         with:

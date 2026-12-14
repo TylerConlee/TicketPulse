@@ -1,0 +1,197 @@
+name: Release
+
+# Pushing a version tag (v1.2.0, or v1.3.0-rc.1 for a pre-release) publishes a
+# release:
+#   1. checks CHANGELOG.md has a section for the version
+#   2. runs the tests
+#   3. builds amd64 and arm64 images and pushes them to GitHub Container
+#      Registry (and Docker Hub, if DOCKER_USERNAME/DOCKER_PASSWORD are set)
+#   4. creates the GitHub release with that changelog section as its notes
+#   5. rebuilds the docs site from the tag (not for pre-releases)
+# See RELEASING.md.
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+-*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GHCR_IMAGE: ghcr.io/tylerconlee/ticketpulse
+  DOCKERHUB_IMAGE: docker.io/tylerconlee/ticketpulse
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read version from tag
+        id: version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$version" == *-* ]]; then echo "prerelease=true" >> "$GITHUB_OUTPUT"; else echo "prerelease=false" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Extract release notes from CHANGELOG.md
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # The section runs from "## [VERSION]" to the next "## [" heading or the
+          # link definitions at the end of the file.
+          awk -v v="$VERSION" '
+            index($0, "## [" v "]") == 1 { found = 1; next }
+            found && /^## \[/ { exit }
+            found && /^\[[^]]+\]: / { exit }
+            found { print }
+          ' CHANGELOG.md > release-notes.md
+          if ! grep -q '[^[:space:]]' release-notes.md; then
+            echo "::error file=CHANGELOG.md::No '## [$VERSION]' section in CHANGELOG.md. Add one (see RELEASING.md), then move the tag."
+            exit 1
+          fi
+          cat release-notes.md
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: release-notes.md
+
+  test:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go test -race ./...
+
+  image:
+    needs: [prepare, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Choose registries
+        id: registries
+        run: |
+          images="$GHCR_IMAGE"
+          if [ -n "$DOCKERHUB_USERNAME" ]; then images="$images"$'\n'"$DOCKERHUB_IMAGE"; fi
+          {
+            echo "images<<EOF"
+            echo "$images"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/login-action@v4
+        if: env.DOCKERHUB_USERNAME != ''
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      # 1.2.3, 1.2 and 1, plus latest for a final release. Pre-releases get only
+      # their exact version.
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ steps.registries.outputs.images }}
+          flavor: latest=auto
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+
+      - name: Build date
+        id: date
+        run: echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ needs.prepare.outputs.version }}
+            COMMIT=${{ github.sha }}
+            BUILD_DATE=${{ steps.date.outputs.date }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  release:
+    needs: [prepare, image]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-notes
+
+      - name: Add image instructions
+        run: |
+          major="${VERSION%%.*}"
+          {
+            echo
+            echo "## Docker image"
+            echo
+            echo '```bash'
+            echo "docker pull $GHCR_IMAGE:$VERSION"
+            echo '```'
+            echo
+            if [ "$PRERELEASE" = "false" ]; then
+              echo "Also tagged \`$major\`, \`${VERSION%.*}\` and \`latest\`. Images are built for amd64 and arm64."
+            else
+              echo "This is a pre-release; only the \`$VERSION\` tag is published. Images are built for amd64 and arm64."
+            fi
+            echo
+            echo "Before upgrading, read the [upgrade guide](https://tylerconlee.github.io/TicketPulse/reference/upgrading/)."
+          } >> release-notes.md
+
+      - name: Create or update the GitHub release
+        run: |
+          flags=()
+          if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); else flags+=(--latest); fi
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "TicketPulse $VERSION" --notes-file release-notes.md "${flags[@]}"
+          else
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "TicketPulse $VERSION" --notes-file release-notes.md "${flags[@]}"
+          fi
+
+      # Releases made with the workflow token don't trigger other workflows,
+      # but a manual run does. The docs workflow runs on main (which the Pages
+      # environment allows) and checks out this tag.
+      - name: Rebuild the docs site
+        if: needs.prepare.outputs.prerelease == 'false'
+        run: gh workflow run docs.yml --repo "$GITHUB_REPOSITORY" --ref main -f ref="$GITHUB_REF_NAME"

@@ -30,5 +30,11 @@ vet:
 clean:
 	rm -f $(BINARY) coverage.out
 
+VERSION ?= dev
+
 docker-build:
-	docker build -t tylerconlee/ticketpulse:latest .
+	docker build \
+		--build-arg VERSION=$(VERSION) \
+		--build-arg COMMIT=$$(git rev-parse HEAD 2>/dev/null) \
+		--build-arg BUILD_DATE=$$(date -u +%Y-%m-%dT%H:%M:%SZ) \
+		-t ticketpulse:$(VERSION) .

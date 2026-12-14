@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
@@ -143,8 +142,7 @@ func (h *AppHandler) saveSLAThresholds(r *http.Request) error {
 	if err != nil {
 		return fmt.Errorf("SLA thresholds: %w", err)
 	}
-	b, _ := json.Marshal(cfg)
-	if err := models.SetConfiguration(h.DB, services.CfgSLAThresholds, string(b)); err != nil {
+	if err := models.SetConfiguration(h.DB, services.CfgSLAThresholds, cfg.JSON()); err != nil {
 		return err
 	}
 	services.SetActiveSLAThresholds(cfg.Resolve())

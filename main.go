@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/TylerConlee/TicketPulse/buildinfo"
+	"github.com/TylerConlee/TicketPulse/jobs"
 	"io"
 	"log"
 	"log/slog"
@@ -41,6 +42,7 @@ type App struct {
 	DashboardService *services.DashboardService
 	SchedulerService *services.SchedulerService
 	CSService        *services.CSService
+	Jobs             *jobs.Runner
 	configNotify     chan struct{}
 }
 
@@ -68,6 +70,7 @@ func main() {
 		DB:           database,
 		SSEServer:    middlewares.NewSSEServer(),
 		ConfigCache:  configCache,
+		Jobs:         jobs.NewRunner(),
 		configNotify: make(chan struct{}, 1),
 	}
 
@@ -122,13 +125,15 @@ func main() {
 
 		go slackService.StartSocketMode(ctx)
 
+		// All recurring background work runs on one scheduler, which
+		// Diagnostics reports on.
 		pollingService := services.NewPollingService(database, app.SSEServer, slackService, configCache)
-		go pollingService.StartPolling(ctx)
-
-		go app.SchedulerService.StartScheduler(ctx)
-
 		app.CSService = services.NewCSService(database, configCache, slackService)
-		go app.CSService.Start(ctx)
+		pollingService.RegisterJobs(app.Jobs)
+		app.SchedulerService.RegisterJobs(app.Jobs)
+		app.CSService.RegisterJobs(app.Jobs)
+		pollingService.AnnounceConnected()
+		app.Jobs.Start(ctx)
 	}()
 
 	quit := make(chan os.Signal, 1)
@@ -486,8 +491,11 @@ func (app *App) setupAdminRoutes(protected *mux.Router, appHandler *handlers.App
 		appHandler.CSSettingsHandler(w, r, app.SlackService, app.CSService)
 	}).Methods("GET", "POST")
 	admin.HandleFunc("/diagnostics", func(w http.ResponseWriter, r *http.Request) {
-		appHandler.DiagnosticsHandler(w, r, app.SlackService)
+		appHandler.DiagnosticsHandler(w, r, app.SlackService, app.Jobs)
 	}).Methods("GET")
+	admin.HandleFunc("/diagnostics/jobs/{name}/run", func(w http.ResponseWriter, r *http.Request) {
+		appHandler.RunJobHandler(w, r, app.Jobs)
+	}).Methods("POST")
 	admin.HandleFunc("/configuration", func(w http.ResponseWriter, r *http.Request) {
 		appHandler.ConfigurationHandler(w, r, app.SlackService)
 	}).Methods("GET", "POST")

@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"html/template"
 	"os"
 	"path/filepath"
@@ -9,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TylerConlee/TicketPulse/jobs"
 	"github.com/TylerConlee/TicketPulse/models"
 	"github.com/TylerConlee/TicketPulse/services"
 	"github.com/stretchr/testify/require"
@@ -67,9 +70,24 @@ func TestTemplates_Diagnostics(t *testing.T) {
 	d["AlertVolume"] = []models.AlertVolume{{AlertType: "sla_reply", Count: 2}}
 	d["Subdomain"] = "acme"
 	d["SkipReasons"] = models.SkipReasonDescriptions
+
+	runner := jobs.NewRunner()
+	runner.Register(&jobs.Job{Name: "zendesk-poll", Title: "Zendesk polling", Description: "Checks Zendesk.", Every: 5 * time.Minute,
+		Run: func(context.Context) error { return errors.New("zendesk: 401 invalid_token") }})
+	runner.Register(&jobs.Job{Name: "cs-sync", Title: "Customer Success sync", Description: "Syncs accounts.", Every: 5 * time.Minute,
+		Enabled: func() bool { return false }, Run: func(context.Context) error { return nil }})
+	_ = runner.RunOnce(context.Background(), "zendesk-poll")
+	d["Jobs"] = runner.Statuses()
+	d["JobQueued"] = "Zendesk polling"
+
 	out := renderPage(t, "templates/admin/diagnostics.html", d)
 	require.Contains(t, out, "Skipped alerts")
 	require.Contains(t, out, "Switch to OAuth")
+	require.Contains(t, out, "Background jobs")
+	require.Contains(t, out, "zendesk: 401 invalid_token")
+	require.Contains(t, out, `action="/admin/diagnostics/jobs/zendesk-poll/run"`)
+	require.Contains(t, out, ">Off</span>")
+	require.Contains(t, out, "Queued Zendesk polling to run now")
 }
 
 func TestTemplates_Configuration(t *testing.T) {
@@ -80,7 +98,10 @@ func TestTemplates_Configuration(t *testing.T) {
 	d["ZendeskLoginRedirect"] = "https://tp.example.com/auth/zendesk/callback"
 	d["SLATiers"] = "180, 120"
 	d["SLAMaxBreachAge"] = 24
+	d["Timezones"] = timezoneOptions("Europe/Berlin")
+	d["DisplayTimezone"] = "Europe/Berlin"
 	out := renderPage(t, "templates/admin/configuration.html", d)
+	require.Contains(t, out, `<option value="Europe/Berlin" selected>`)
 	require.Contains(t, out, `value="api_token" class="mt-0.5" checked`, "legacy mode preselected when only a token exists")
 	require.Contains(t, out, "SLA alert thresholds")
 }

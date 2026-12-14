@@ -4,6 +4,14 @@ Notable changes to TicketPulse. The format follows [Keep a Changelog](https://ke
 
 ## [Unreleased]
 
+### Added
+
+- **Background jobs on Diagnostics.** Zendesk polling, daily summaries, the daily alert log, the tag list refresh, data cleanup and Customer Success sync now run on one scheduler. Diagnostics shows each job's status, last error, last and next run, and a **Run now** button.
+
+### Changed
+
+- Settings documents carry a schema version, in preparation for settings export and import.
+
 ## [1.0.0] - 2026-12-14
 
 The first versioned release.

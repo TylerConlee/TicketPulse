@@ -4,11 +4,15 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/gorilla/mux"
+
 	"github.com/TylerConlee/TicketPulse/buildinfo"
+	"github.com/TylerConlee/TicketPulse/jobs"
 	"github.com/TylerConlee/TicketPulse/models"
 	"github.com/TylerConlee/TicketPulse/services"
 )
@@ -16,7 +20,7 @@ import (
 const diagnosticsPageSize = 50
 
 // DiagnosticsHandler renders connection health, skipped alerts and acknowledgments.
-func (h *AppHandler) DiagnosticsHandler(w http.ResponseWriter, r *http.Request, slackService *services.SlackService) {
+func (h *AppHandler) DiagnosticsHandler(w http.ResponseWriter, r *http.Request, slackService *services.SlackService, runner *jobs.Runner) {
 	data, err := h.getCommonData(r, "Diagnostics")
 	if err != nil {
 		http.Error(w, "Unable to retrieve common data", http.StatusInternalServerError)
@@ -63,6 +67,17 @@ func (h *AppHandler) DiagnosticsHandler(w http.ResponseWriter, r *http.Request, 
 		"LoginActive": zd.Subdomain != "" && zd.HasOAuth(),
 	}
 	data["Health"] = health
+	if runner != nil {
+		statuses := runner.Statuses()
+		data["Jobs"] = statuses
+		if ran := r.URL.Query().Get("ran"); ran != "" {
+			for _, st := range statuses {
+				if st.Name == ran {
+					data["JobQueued"] = st.Title
+				}
+			}
+		}
+	}
 	if t, err := time.Parse(time.RFC3339, buildinfo.Date); err == nil {
 		data["BuildDate"] = t.UTC().Format("Jan 2, 2006")
 	}
@@ -106,6 +121,9 @@ func humanAgo(t time.Time) string {
 	d := time.Since(t)
 	if d < 0 {
 		return "in " + humanDuration(-d)
+	}
+	if d < time.Second {
+		return "just now"
 	}
 	if d >= 24*time.Hour {
 		days := int(d.Hours() / 24)
@@ -210,4 +228,14 @@ func init() {
 
 func init() {
 	funcMap["ruleSummary"] = func(raw string) string { return services.ParseRuleConditions(raw).Summary() }
+}
+
+// RunJobHandler queues a background job to run now (Diagnostics' "Run now").
+func (h *AppHandler) RunJobHandler(w http.ResponseWriter, r *http.Request, runner *jobs.Runner) {
+	name := mux.Vars(r)["name"]
+	if runner == nil || !runner.Trigger(name) {
+		http.NotFound(w, r)
+		return
+	}
+	http.Redirect(w, r, "/admin/diagnostics?ran="+url.QueryEscape(name)+"#jobs", http.StatusSeeOther)
 }

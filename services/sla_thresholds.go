@@ -14,8 +14,13 @@ import (
 // CfgSLAThresholds stores the SLA alert tiers as JSON (see SLAThresholdConfig).
 const CfgSLAThresholds = "sla_thresholds"
 
+// slaThresholdsVersion is the current SLAThresholdConfig schema version.
+const slaThresholdsVersion = 1
+
 // SLAThresholdConfig is the admin-editable form of the SLA alert tiers.
 type SLAThresholdConfig struct {
+	// Version is the schema version the document was written with.
+	Version int `json:"version,omitempty"`
 	// TierMinutes are "time remaining" thresholds. A ticket alerts once as it
 	// crosses into each tier; the tightest tier it is inside wins.
 	TierMinutes []int `json:"tier_minutes"`
@@ -25,7 +30,7 @@ type SLAThresholdConfig struct {
 
 // DefaultSLAThresholdConfig matches TicketPulse's original hardcoded behavior.
 func DefaultSLAThresholdConfig() SLAThresholdConfig {
-	return SLAThresholdConfig{TierMinutes: []int{180, 120, 60, 30, 15}, MaxBreachAgeHours: 24}
+	return SLAThresholdConfig{Version: slaThresholdsVersion, TierMinutes: []int{180, 120, 60, 30, 15}, MaxBreachAgeHours: 24}
 }
 
 // slaTierPalette runs from least to most urgent; the most urgent tier is always red.
@@ -70,7 +75,13 @@ func (c SLAThresholdConfig) Normalize() (SLAThresholdConfig, error) {
 	if c.MaxBreachAgeHours < 0 || c.MaxBreachAgeHours > 24*30 {
 		return c, errors.New("breach cutoff must be between 0 and 720 hours")
 	}
-	return SLAThresholdConfig{TierMinutes: tiers, MaxBreachAgeHours: c.MaxBreachAgeHours}, nil
+	return SLAThresholdConfig{Version: slaThresholdsVersion, TierMinutes: tiers, MaxBreachAgeHours: c.MaxBreachAgeHours}, nil
+}
+
+// JSON serializes the configuration for storage.
+func (c SLAThresholdConfig) JSON() string {
+	b, _ := json.Marshal(c)
+	return string(b)
 }
 
 // Resolve turns the configuration into matchable tiers.

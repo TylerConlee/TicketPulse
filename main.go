@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/TylerConlee/TicketPulse/buildinfo"
+	"github.com/TylerConlee/TicketPulse/integrations"
 	"github.com/TylerConlee/TicketPulse/jobs"
 	"io"
 	"log"
@@ -102,6 +103,8 @@ func main() {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+
+	services.RegisterIntegrations(integrations.Default, configCache.Get, app.slack)
 
 	startZenPollingChan := make(chan struct{})
 	startSlackPollingChan := make(chan struct{})
@@ -553,6 +556,10 @@ func (app *App) setupAdminRoutes(protected *mux.Router, appHandler *handlers.App
 	admin.HandleFunc("/diagnostics", func(w http.ResponseWriter, r *http.Request) {
 		appHandler.DiagnosticsHandler(w, r, app.slack(), app.Jobs)
 	}).Methods("GET")
+	admin.HandleFunc("/integrations", func(w http.ResponseWriter, r *http.Request) {
+		appHandler.IntegrationsHandler(w, r, app.slack())
+	}).Methods("GET")
+	admin.HandleFunc("/integrations/{id}/test", appHandler.TestIntegrationHandler).Methods("POST")
 	admin.HandleFunc("/diagnostics/jobs/{name}/run", func(w http.ResponseWriter, r *http.Request) {
 		appHandler.RunJobHandler(w, r, app.Jobs)
 	}).Methods("POST")

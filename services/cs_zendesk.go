@@ -121,6 +121,32 @@ func (zc *ZendeskClient) ListOrganizationFields(ctx context.Context) ([]OrgField
 	return all, nil
 }
 
+// ListUserFields returns the account's user field definitions.
+func (zc *ZendeskClient) ListUserFields(ctx context.Context) ([]OrgField, error) {
+	var all []OrgField
+	next := zc.apiURL("/api/v2/user_fields.json?page[size]=100")
+	for next != "" {
+		var out struct {
+			Fields []OrgField `json:"user_fields"`
+			Meta   struct {
+				HasMore bool `json:"has_more"`
+			} `json:"meta"`
+			Links struct {
+				Next string `json:"next"`
+			} `json:"links"`
+		}
+		if err := zc.getJSON(ctx, next, &out); err != nil {
+			return nil, fmt.Errorf("user fields: %w", err)
+		}
+		all = append(all, out.Fields...)
+		next = ""
+		if out.Meta.HasMore {
+			next = out.Links.Next
+		}
+	}
+	return all, nil
+}
+
 // EachOrganization pages through every organization.
 func (zc *ZendeskClient) EachOrganization(ctx context.Context, fn func([]ZOrganization) error) error {
 	next := zc.apiURL("/api/v2/organizations.json?page[size]=100")

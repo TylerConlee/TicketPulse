@@ -6,6 +6,8 @@ Notable changes to TicketPulse. The format follows [Keep a Changelog](https://ke
 
 ### Added
 
+- **Integrations page** (Admin > Integrations). One card per connected tool showing whether it's working, its last successful call and last error, what TicketPulse does with it and everything it writes there, with a live **Test** button. Slack's card also shows the Socket Mode connection that powers the Acknowledge button.
+- Settings pages link to their setup guides.
 - **Background jobs on Diagnostics.** Zendesk polling, daily summaries, the daily alert log, the tag list refresh, data cleanup and Customer Success sync now run on one scheduler. Diagnostics shows each job's status, last error, last and next run, and a **Run now** button.
 
 ### Changed

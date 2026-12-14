@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/TylerConlee/TicketPulse/db"
+	"github.com/TylerConlee/TicketPulse/integrations"
 	"github.com/TylerConlee/TicketPulse/logging"
 	"github.com/TylerConlee/TicketPulse/middlewares"
 	"github.com/TylerConlee/TicketPulse/models"
@@ -30,6 +31,12 @@ type SlackService struct {
 
 	channelsMu sync.RWMutex
 	channels   []slack.Channel
+
+	// Socket Mode connection state, shown on the Integrations page.
+	socketMu        sync.Mutex
+	socketConnected bool
+	socketDetail    string
+	socketChangedAt time.Time
 }
 
 // SlackMessage represents a Slack Block Kit message payload.
@@ -79,6 +86,7 @@ func NewSlackService(db db.Database, sseServer *middlewares.SSEServer) (*SlackSe
 		botToken,
 		slack.OptionDebug(slackDebug),
 		slack.OptionAppLevelToken(appToken),
+		slack.OptionHTTPClient(slackHTTPClient()),
 	)
 	broadcastStatusUpdates(sseServer, "slack", "connected", "")
 
@@ -196,6 +204,9 @@ func (s *SlackService) runSocketMode(ctx context.Context) {
 
 	if err := sm.RunContext(runCtx); err != nil && ctx.Err() == nil {
 		log.Printf("Socket mode: RunContext exited with error: %v", err)
+		s.setSocketState(false, "connection ended ("+err.Error()+"); reconnecting")
+	} else if ctx.Err() == nil {
+		s.setSocketState(false, "connection ended; reconnecting")
 	}
 	cancel()
 	<-done
@@ -210,6 +221,18 @@ func (s *SlackService) handleSocketEvent(sm *socketmode.Client, evt *socketmode.
 		}
 	}()
 	logging.Debug(logging.AreaSlack, "Socket mode event: type=%s dataType=%T", evt.Type, evt.Data)
+	switch evt.Type {
+	case socketmode.EventTypeConnected:
+		integrations.Default.RecordCall(SlackIntegrationID, nil)
+		s.setSocketState(true, "")
+	case socketmode.EventTypeConnectionError, socketmode.EventTypeInvalidAuth,
+		socketmode.EventTypeIncomingError, socketmode.EventTypeErrorBadMessage:
+		msg := fmt.Sprintf("Socket Mode %s: %v", evt.Type, evt.Data)
+		integrations.Default.RecordCall(SlackIntegrationID, errors.New(msg))
+		s.setSocketState(false, msg)
+	case socketmode.EventTypeDisconnect:
+		s.setSocketState(false, "disconnected; reconnecting")
+	}
 	if evt.Type != socketmode.EventTypeInteractive {
 		return
 	}

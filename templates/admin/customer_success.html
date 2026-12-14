@@ -6,7 +6,7 @@
 
   <div class="bg-white rounded-xl border border-gray-200 shadow-sm p-5 flex flex-wrap items-center justify-between gap-4">
     <div>
-      <h3 class="text-sm font-semibold text-gray-900">Customer Success</h3>
+      <h3 class="text-sm font-semibold text-gray-900">Customer Success <span class="ml-2 font-normal"><a href="https://tylerconlee.github.io/TicketPulse/features/customer-success/" target="_blank" rel="noopener" class="text-xs font-medium text-brand-600 hover:text-brand-700">Setup guide</a></span></h3>
       <p class="text-xs text-gray-500 mt-1">Syncs organizations and ticket metadata from Zendesk every 5 minutes, scores account health, and sends account alerts. {{.SyncedOrgs}} organizations synced.</p>
       {{with .Sync}}{{if not .At.IsZero}}<p class="text-xs mt-1 {{if .Err}}text-red-600{{else}}text-gray-500{{end}}">Last sync {{ago .At}}: {{if .Err}}{{.Err}}{{else}}{{.TicketsSeen}} tickets read, {{.AccountsRated}} accounts scored, {{.AlertsSent}} alerts sent{{if .Backfilling}} (loading history){{end}}{{end}}</p>{{end}}{{end}}
     </div>

@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"log"
 	"net/http"
 
@@ -13,24 +15,50 @@ type contextKey string
 
 const userIDKey contextKey = "user_id"
 
-// AuthMiddleware validates session and stores userID in context.
+// AuthMiddleware validates the session cookie and stores the user ID in the
+// request context. It does not check that the user still exists; production
+// routes use AuthMiddlewareWithDB.
 func AuthMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		session, err := store.Get(r, "session-name")
-		if err != nil {
-			http.Redirect(w, r, "/login", http.StatusSeeOther)
-			return
-		}
+	return AuthMiddlewareWithDB(nil)(next)
+}
 
-		userID, ok := session.Values["user_id"].(int)
-		if !ok || userID == 0 {
-			http.Redirect(w, r, "/login", http.StatusSeeOther)
-			return
-		}
+// AuthMiddlewareWithDB is AuthMiddleware that also rejects sessions whose user
+// has been deleted. Session cookies live for 7 days and can't be revoked
+// server-side, so without this check a removed user kept access until expiry.
+func AuthMiddlewareWithDB(database db.Database) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			session, err := store.Get(r, "session-name")
+			if err != nil {
+				http.Redirect(w, r, "/login", http.StatusSeeOther)
+				return
+			}
 
-		ctx := context.WithValue(r.Context(), userIDKey, userID)
-		next.ServeHTTP(w, r.WithContext(ctx))
-	})
+			userID, ok := session.Values["user_id"].(int)
+			if !ok || userID == 0 {
+				http.Redirect(w, r, "/login", http.StatusSeeOther)
+				return
+			}
+
+			if database != nil {
+				if _, err := models.GetUserByID(database, userID); err != nil {
+					if errors.Is(err, sql.ErrNoRows) {
+						log.Printf("AuthMiddleware: session for deleted user %d rejected", userID)
+						session.Options.MaxAge = -1
+						_ = session.Save(r, w)
+						http.Redirect(w, r, "/login", http.StatusSeeOther)
+						return
+					}
+					log.Printf("AuthMiddleware: failed to look up user %d: %v", userID, err)
+					http.Error(w, "Service unavailable", http.StatusServiceUnavailable)
+					return
+				}
+			}
+
+			ctx := context.WithValue(r.Context(), userIDKey, userID)
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
 }
 
 func GetUserIDFromContext(ctx context.Context) (int, bool) {

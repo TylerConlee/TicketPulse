@@ -17,13 +17,15 @@ Within one condition, any listed value matches (for example, priority *high* or 
 
 | Type | Fires when |
 | --- | --- |
-| New Ticket | A matching ticket was created in the last 5 minutes |
-| Ticket Update | A matching ticket gets a new public comment from the customer |
+| New Ticket | A matching ticket was created since the previous poll |
+| Ticket Update | A matching ticket gets a new public comment from the customer (internal notes added after it don't hide it) |
 | SLA Reply Time | A reply-time SLA (first or next reply) crosses a warning threshold or breaches |
 | SLA Resolution Time | A resolution-time SLA crosses a warning threshold or breaches |
 | SLA Deadline (All Types) | Either of the two above |
 
 SLA thresholds are set by an admin; see [SLA alerts and board](sla.md).
+
+TicketPulse polls Zendesk every 5 minutes. Each poll looks back to the start of the previous poll, plus 5 minutes because Zendesk search can take a few minutes to index a change, so nothing created or updated between polls is missed. Each alert is sent once per person: a ticket seen again in that overlap is not re-alerted. An SLA alert repeats only when the SLA reaches a new threshold or a new countdown starts, for example a new next-reply SLA after the customer writes back.
 
 ## Preview before saving
 

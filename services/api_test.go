@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -224,7 +225,7 @@ func TestGetUserByEmail(t *testing.T) {
 			defer server.Close()
 
 			client := createTestZendeskClientWithBaseURL(server)
-			user, err := client.GetUserByEmail(tt.email)
+			user, err := client.GetUserByEmail(context.Background(), tt.email)
 
 			if tt.expectError {
 				assert.Error(t, err)
@@ -237,62 +238,41 @@ func TestGetUserByEmail(t *testing.T) {
 }
 
 func TestGetCSATRatingsForUser(t *testing.T) {
-	tests := []struct {
-		name            string
-		userID          int64
-		serverResponse  interface{}
-		statusCode      int
-		expectError     bool
-		expectedRatings int
-	}{
-		{
-			name:   "Successful CSAT ratings retrieval",
-			userID: 12345,
-			serverResponse: map[string]interface{}{
-				"results": []map[string]interface{}{
-					{"id": 1, "score": "good", "ticket_id": 100},
-					{"id": 2, "score": "bad", "ticket_id": 101},
+	var pages int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/api/v2/satisfaction_ratings.json", r.URL.Path)
+		assert.Equal(t, "received", r.URL.Query().Get("score"))
+		assert.NotEmpty(t, r.URL.Query().Get("start_time"))
+		pages++
+		if r.URL.Query().Get("page[after]") == "" {
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"satisfaction_ratings": []map[string]interface{}{
+					{"id": 1, "score": "good", "comment": "Super fast", "ticket_id": 100, "assignee_id": 12345},
+					{"id": 2, "score": "good", "ticket_id": 101, "assignee_id": 777}, // someone else's
 				},
+				"meta":  map[string]interface{}{"has_more": true},
+				"links": map[string]interface{}{"next": "http://" + r.Host + r.URL.Path + "?score=received&start_time=1&page%5Bafter%5D=abc"},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"satisfaction_ratings": []map[string]interface{}{
+				{"id": 3, "score": "bad", "comment": "Took days", "ticket_id": 102, "assignee_id": 12345},
+				{"id": 4, "score": "offered", "ticket_id": 103, "assignee_id": 12345}, // not rated yet
 			},
-			statusCode:      http.StatusOK,
-			expectError:     false,
-			expectedRatings: 2,
-		},
-		{
-			name:   "No ratings found",
-			userID: 99999,
-			serverResponse: map[string]interface{}{
-				"results": []map[string]interface{}{},
-			},
-			statusCode:      http.StatusOK,
-			expectError:     false,
-			expectedRatings: 0,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				assert.Contains(t, r.URL.Path, "/search")
-
-				w.WriteHeader(tt.statusCode)
-				if tt.serverResponse != nil {
-					_ = json.NewEncoder(w).Encode(tt.serverResponse)
-				}
-			}))
-			defer server.Close()
-
-			client := createTestZendeskClientWithBaseURL(server)
-			ratings, err := client.GetCSATRatingsForUser(tt.userID, time.Now().Add(-24*time.Hour))
-
-			if tt.expectError {
-				assert.Error(t, err)
-			} else {
-				require.NoError(t, err)
-				assert.Len(t, ratings, tt.expectedRatings)
-			}
+			"meta": map[string]interface{}{"has_more": false},
 		})
-	}
+	}))
+	defer server.Close()
+
+	client := createTestZendeskClientWithBaseURL(server)
+	ratings, err := client.GetCSATRatingsForUser(context.Background(), 12345, time.Now().Add(-24*time.Hour))
+	require.NoError(t, err)
+	require.Len(t, ratings, 2)
+	assert.Equal(t, "good", ratings[0].Score)
+	assert.Equal(t, "Super fast", ratings[0].Comment)
+	assert.Equal(t, "bad", ratings[1].Score)
+	assert.Equal(t, 2, pages)
 }
 
 func TestNewZendeskClientForTesting(t *testing.T) {

@@ -1,9 +1,9 @@
 package handlers
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
-	"html/template"
 	"log"
 	"net/http"
 	"time"
@@ -172,12 +172,7 @@ func (h *AppHandler) ProfileHandler(w http.ResponseWriter, r *http.Request, slac
 	data["Timezones"] = timezoneOptions(profileTZ)
 
 	// Render the template
-	t := template.Must(template.ParseFiles("templates/layout.html", "templates/profile.html"))
-	if err := t.ExecuteTemplate(w, "layout.html", data); err != nil {
-		log.Printf("Error rendering template: %v", err)
-		http.Error(w, "Unable to render template", http.StatusInternalServerError)
-		return
-	}
+	renderPage(w, "layout.html", data, "templates/layout.html", "templates/profile.html")
 }
 
 // OnDemandSummaryHandler handles the on-demand summary generation.
@@ -204,58 +199,59 @@ func (h *AppHandler) OnDemandSummaryHandler(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	// Set defaults if work day settings are not configured
-	workDayStart := time.Date(2000, 1, 1, 9, 0, 0, 0, time.UTC) // Default 9 AM
-	workDayEnd := time.Date(2000, 1, 1, 17, 0, 0, 0, time.UTC)  // Default 5 PM
-	timezone := "UTC"
+	// Defaults when work-day settings are not configured.
+	opts := services.SummaryOptions{
+		UserEmail:        userEmail,
+		WorkDayStart:     time.Date(2000, 1, 1, 9, 0, 0, 0, time.UTC),
+		WorkDayEnd:       time.Date(2000, 1, 1, 17, 0, 0, 0, time.UTC),
+		Timezone:         "UTC",
+		WorkDays:         user.WorkDays,
+		TagFilterMode:    user.SummaryTagFilter,
+		TicketFilterMode: user.SummaryTicketFilter,
+	}
 	if user.WorkDayStartTime.Valid {
-		workDayStart = user.WorkDayStartTime.Time
+		opts.WorkDayStart = user.WorkDayStartTime.Time
 	}
 	if user.WorkDayEndTime.Valid {
-		workDayEnd = user.WorkDayEndTime.Time
+		opts.WorkDayEnd = user.WorkDayEndTime.Time
 	}
-	if user.Timezone.Valid {
-		timezone = user.Timezone.String
+	if user.Timezone.Valid && user.Timezone.String != "" {
+		opts.Timezone = user.Timezone.String
 	}
-
-	// Get user's configured tags if tag filter is set to configured_tags
-	var userTags []string
-	tagFilterMode := user.SummaryTagFilter
-	if tagFilterMode == "" {
-		tagFilterMode = services.TagFilterAllTags
+	if opts.TagFilterMode == "" {
+		opts.TagFilterMode = services.TagFilterAllTags
 	}
-	if tagFilterMode == services.TagFilterConfiguredTags {
-		tagAlerts, err := models.GetTagAlertsByUser(h.DB, userID)
-		if err == nil {
-			tagMap := make(map[string]bool)
+	if opts.TicketFilterMode == "" {
+		opts.TicketFilterMode = services.TicketFilterAssigned
+	}
+	if opts.TagFilterMode == services.TagFilterConfiguredTags {
+		if tagAlerts, err := models.GetTagAlertsByUser(h.DB, userID); err == nil {
+			seen := make(map[string]bool)
 			for i := range tagAlerts {
-				alert := &tagAlerts[i]
-				if !tagMap[alert.Tag] {
-					tagMap[alert.Tag] = true
-					userTags = append(userTags, alert.Tag)
+				if tag := tagAlerts[i].Tag; !seen[tag] {
+					seen[tag] = true
+					opts.UserTags = append(opts.UserTags, tag)
 				}
 			}
 		}
 	}
 
-	ticketFilterMode := user.SummaryTicketFilter
-	if ticketFilterMode == "" {
-		ticketFilterMode = services.TicketFilterAssigned
-	}
-
-	// Create a new Zendesk client
 	zendeskClient, err := services.NewZendeskClient(h.DB)
 	if err != nil {
 		log.Printf("Error creating Zendesk client: %v", err)
-		http.Error(w, "Failed to create Zendesk client", http.StatusInternalServerError)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Zendesk is not configured."})
 		return
 	}
 
-	summary, err := zendeskClient.GenerateDailySummary(userEmail, slackService, workDayStart, workDayEnd, timezone, tagFilterMode, ticketFilterMode, userTags)
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	summary, err := zendeskClient.GenerateDailySummary(ctx, slackService, &opts)
 	if err != nil {
 		log.Printf("Error generating summary: %v", err)
-		http.Error(w, "Failed to generate summary", http.StatusInternalServerError)
-		return
+		if summary == "" {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to generate summary."})
+			return
+		}
 	}
 
 	// Return the summary as JSON

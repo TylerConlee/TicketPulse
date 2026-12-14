@@ -131,7 +131,7 @@ func (h *AppHandler) GoogleCallbackHandler(w http.ResponseWriter, r *http.Reques
 
 func randomState() string {
 	b := make([]byte, 16)
-	rand.Read(b)
+	_, _ = rand.Read(b) // crypto/rand.Read never returns an error (Go 1.24+)
 	return base64.URLEncoding.EncodeToString(b)
 }
 

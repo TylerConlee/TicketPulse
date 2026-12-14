@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	_ "time/tzdata" // zone data for timezone settings; the runtime image has none
@@ -34,16 +35,41 @@ import (
 )
 
 // App holds all application-level dependencies, replacing package-level globals.
+//
+// The Slack, dashboard, scheduler and CS services are created in the
+// background once Slack and Zendesk are configured, while HTTP handlers are
+// already serving, so they are only read and written under mu.
 type App struct {
-	DB               db.Database
-	SSEServer        *middlewares.SSEServer
-	ConfigCache      *services.ConfigCache
-	SlackService     *services.SlackService
-	DashboardService *services.DashboardService
-	SchedulerService *services.SchedulerService
-	CSService        *services.CSService
-	Jobs             *jobs.Runner
-	configNotify     chan struct{}
+	DB          db.Database
+	SSEServer   *middlewares.SSEServer
+	ConfigCache *services.ConfigCache
+	Jobs        *jobs.Runner // created before any goroutine starts; never reassigned
+	configMu    sync.Mutex
+	configCh    chan struct{} // closed (and replaced) when settings change
+
+	mu               sync.RWMutex
+	slackService     *services.SlackService
+	dashboardService *services.DashboardService
+	schedulerService *services.SchedulerService
+	csService        *services.CSService
+}
+
+func (app *App) slack() *services.SlackService {
+	app.mu.RLock()
+	defer app.mu.RUnlock()
+	return app.slackService
+}
+
+func (app *App) dashboard() *services.DashboardService {
+	app.mu.RLock()
+	defer app.mu.RUnlock()
+	return app.dashboardService
+}
+
+func (app *App) cs() *services.CSService {
+	app.mu.RLock()
+	defer app.mu.RUnlock()
+	return app.csService
 }
 
 func main() {
@@ -67,11 +93,11 @@ func main() {
 	configCache := services.NewConfigCache(database, 5*time.Minute)
 
 	app := &App{
-		DB:           database,
-		SSEServer:    middlewares.NewSSEServer(),
-		ConfigCache:  configCache,
-		Jobs:         jobs.NewRunner(),
-		configNotify: make(chan struct{}, 1),
+		DB:          database,
+		SSEServer:   middlewares.NewSSEServer(),
+		ConfigCache: configCache,
+		Jobs:        jobs.NewRunner(),
+		configCh:    make(chan struct{}),
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -103,37 +129,7 @@ func main() {
 	go func() {
 		<-startSlackPollingChan
 		<-startZenPollingChan
-
-		slog.Info("Initializing services...")
-
-		slackService, err := services.NewSlackService(database, app.SSEServer)
-		if err != nil {
-			slog.Error("Failed to initialize Slack service", "error", err)
-			return
-		}
-
-		zendeskClient, err := services.NewZendeskClientWithConfig(configCache, &http.Client{})
-		if err != nil {
-			slog.Error("Failed to initialize Zendesk client for Slack service", "error", err)
-		} else {
-			slackService.ZendeskClient = zendeskClient
-		}
-
-		app.SlackService = slackService
-		app.DashboardService = services.NewDashboardService(database)
-		app.SchedulerService = services.NewSchedulerService(database, slackService, configCache)
-
-		go slackService.StartSocketMode(ctx)
-
-		// All recurring background work runs on one scheduler, which
-		// Diagnostics reports on.
-		pollingService := services.NewPollingService(database, app.SSEServer, slackService, configCache)
-		app.CSService = services.NewCSService(database, configCache, slackService)
-		pollingService.RegisterJobs(app.Jobs)
-		app.SchedulerService.RegisterJobs(app.Jobs)
-		app.CSService.RegisterJobs(app.Jobs)
-		pollingService.AnnounceConnected()
-		app.Jobs.Start(ctx)
+		app.startServices(ctx)
 	}()
 
 	quit := make(chan os.Signal, 1)
@@ -155,6 +151,62 @@ func main() {
 	}
 
 	slog.Info("Server exited gracefully")
+}
+
+// startServices connects to Slack and starts polling, the scheduler and the
+// Customer Success sync. A failure (for example a Slack API blip at startup)
+// is retried with backoff instead of leaving every background job off until
+// the next restart.
+func (app *App) startServices(ctx context.Context) {
+	slog.Info("Initializing services...")
+	backoff := 15 * time.Second
+	var slackService *services.SlackService
+	for {
+		var err error
+		slackService, err = services.NewSlackService(app.DB, app.SSEServer)
+		if err == nil {
+			break
+		}
+		slog.Error("Failed to initialize Slack service; retrying", "error", err, "in", backoff)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		case <-app.configChanged():
+		}
+		if backoff < 5*time.Minute {
+			backoff *= 2
+		}
+	}
+
+	zendeskClient, err := services.NewZendeskClientWithConfig(app.ConfigCache, nil)
+	if err != nil {
+		slog.Error("Failed to initialize Zendesk client for Slack service", "error", err)
+	} else {
+		slackService.ZendeskClient = zendeskClient
+	}
+
+	scheduler := services.NewSchedulerService(app.DB, slackService, app.ConfigCache)
+	csService := services.NewCSService(app.DB, app.ConfigCache, slackService)
+
+	app.mu.Lock()
+	app.slackService = slackService
+	app.dashboardService = services.NewDashboardService(app.DB)
+	app.schedulerService = scheduler
+	app.csService = csService
+	app.mu.Unlock()
+
+	go slackService.StartSocketMode(ctx)
+
+	// All recurring background work runs on one scheduler, which
+	// Diagnostics reports on.
+	pollingService := services.NewPollingService(app.DB, app.SSEServer, slackService, app.ConfigCache)
+	pollingService.RegisterJobs(app.Jobs)
+	scheduler.RegisterJobs(app.Jobs)
+	csService.RegisterJobs(app.Jobs)
+	slackService.RegisterJobs(app.Jobs)
+	pollingService.AnnounceConnected()
+	app.Jobs.Start(ctx)
 }
 
 func initDatabase() db.Database {
@@ -241,11 +293,19 @@ func deriveKey(master []byte, info string) []byte {
 	return key
 }
 
+// notifyConfigChange wakes every goroutine waiting on configChanged.
 func (app *App) notifyConfigChange() {
-	select {
-	case app.configNotify <- struct{}{}:
-	default:
-	}
+	app.configMu.Lock()
+	close(app.configCh)
+	app.configCh = make(chan struct{})
+	app.configMu.Unlock()
+}
+
+// configChanged returns a channel that is closed at the next settings change.
+func (app *App) configChanged() <-chan struct{} {
+	app.configMu.Lock()
+	defer app.configMu.Unlock()
+	return app.configCh
 }
 
 func (app *App) checkZenPolling(startPollingChan chan struct{}) {
@@ -258,7 +318,7 @@ func (app *App) checkZenPolling(startPollingChan chan struct{}) {
 		slog.Info("Waiting for complete Zendesk configuration...")
 		select {
 		case <-time.After(30 * time.Second):
-		case <-app.configNotify:
+		case <-app.configChanged():
 		}
 	}
 }
@@ -274,7 +334,7 @@ func (app *App) checkSlackPolling(startPollingChan chan struct{}) {
 		slog.Info("Waiting for complete Slack configuration...")
 		select {
 		case <-time.After(30 * time.Second):
-		case <-app.configNotify:
+		case <-app.configChanged():
 		}
 	}
 }
@@ -403,7 +463,7 @@ func (app *App) setupProtectedRoutes(r *mux.Router, appHandler *handlers.AppHand
 	)
 
 	protected := r.PathPrefix("/").Subrouter()
-	protected.Use(handlers.AuthMiddleware)
+	protected.Use(handlers.AuthMiddlewareWithDB(app.DB))
 	protected.Use(csrfMiddleware)
 	protected.Use(middlewares.SetupMiddleware(app.ConfigCache))
 	protected.Use(middlewares.NotificationMiddleware)
@@ -411,35 +471,35 @@ func (app *App) setupProtectedRoutes(r *mux.Router, appHandler *handlers.AppHand
 	protected.Handle("/events", app.SSEServer)
 
 	protected.HandleFunc("/dashboard", func(w http.ResponseWriter, r *http.Request) {
-		appHandler.DashboardHandler(w, r, app.DashboardService)
+		appHandler.DashboardHandler(w, r, app.dashboard())
 	}).Methods("GET")
 	protected.HandleFunc("/profile", func(w http.ResponseWriter, r *http.Request) {
-		appHandler.ProfileHandler(w, r, app.SlackService)
+		appHandler.ProfileHandler(w, r, app.slack())
 	}).Methods("GET", "POST")
 	protected.HandleFunc("/profile/update-summary-settings", func(w http.ResponseWriter, r *http.Request) {
-		appHandler.ProfileHandler(w, r, app.SlackService)
+		appHandler.ProfileHandler(w, r, app.slack())
 	}).Methods("POST")
 	protected.HandleFunc("/profile/update-work-day-settings", func(w http.ResponseWriter, r *http.Request) {
-		appHandler.ProfileHandler(w, r, app.SlackService)
+		appHandler.ProfileHandler(w, r, app.slack())
 	}).Methods("POST")
 	protected.HandleFunc("/profile/update-summary-filters", func(w http.ResponseWriter, r *http.Request) {
-		appHandler.ProfileHandler(w, r, app.SlackService)
+		appHandler.ProfileHandler(w, r, app.slack())
 	}).Methods("POST")
 	protected.HandleFunc("/profile/update-profile", func(w http.ResponseWriter, r *http.Request) {
-		appHandler.ProfileHandler(w, r, app.SlackService)
+		appHandler.ProfileHandler(w, r, app.slack())
 	}).Methods("POST")
 	protected.HandleFunc("/profile/summary/now", func(w http.ResponseWriter, r *http.Request) {
-		appHandler.OnDemandSummaryHandler(w, r, app.SlackService)
-	}).Methods("GET")
+		appHandler.OnDemandSummaryHandler(w, r, app.slack())
+	}).Methods("POST")
 
 	protected.HandleFunc("/alerts", func(w http.ResponseWriter, r *http.Request) {
-		appHandler.AlertsPageHandler(w, r, app.SlackService)
+		appHandler.AlertsPageHandler(w, r, app.slack())
 	}).Methods("GET")
 	protected.HandleFunc("/alerts/add", func(w http.ResponseWriter, r *http.Request) {
-		appHandler.AlertsAddHandler(w, r, app.SlackService)
+		appHandler.AlertsAddHandler(w, r, app.slack())
 	}).Methods("POST")
 	protected.HandleFunc("/alerts/update/{id}", func(w http.ResponseWriter, r *http.Request) {
-		appHandler.AlertsUpdateHandler(w, r, app.SlackService)
+		appHandler.AlertsUpdateHandler(w, r, app.slack())
 	}).Methods("POST")
 	protected.HandleFunc("/alerts/delete/{id}", func(w http.ResponseWriter, r *http.Request) {
 		appHandler.AlertsDeleteHandler(w, r)
@@ -460,10 +520,10 @@ func (app *App) setupProtectedRoutes(r *mux.Router, appHandler *handlers.AppHand
 	protected.HandleFunc("/board", appHandler.BoardPageHandler).Methods("GET")
 	protected.HandleFunc("/board/data", appHandler.BoardDataHandler).Methods("GET")
 	protected.HandleFunc("/accounts", func(w http.ResponseWriter, r *http.Request) {
-		appHandler.AccountsHandler(w, r, app.CSService)
+		appHandler.AccountsHandler(w, r, app.cs())
 	}).Methods("GET")
 	protected.HandleFunc("/accounts/{id:[0-9]+}", func(w http.ResponseWriter, r *http.Request) {
-		appHandler.AccountDetailHandler(w, r, app.SlackService)
+		appHandler.AccountDetailHandler(w, r, app.slack())
 	}).Methods("GET")
 	protected.HandleFunc("/accounts/{id:[0-9]+}/watch", appHandler.AccountWatchHandler).Methods("POST")
 	protected.HandleFunc("/accounts/{id:[0-9]+}/owner", appHandler.AccountOwnerHandler).Methods("POST")
@@ -488,15 +548,15 @@ func (app *App) setupAdminRoutes(protected *mux.Router, appHandler *handlers.App
 	admin.HandleFunc("/tags", appHandler.TagManagementHandler).Methods("GET")
 	admin.HandleFunc("/tag/delete/{id}", appHandler.DeleteTagAlertHandler).Methods("POST")
 	admin.HandleFunc("/customer-success", func(w http.ResponseWriter, r *http.Request) {
-		appHandler.CSSettingsHandler(w, r, app.SlackService, app.CSService)
+		appHandler.CSSettingsHandler(w, r, app.slack(), app.cs())
 	}).Methods("GET", "POST")
 	admin.HandleFunc("/diagnostics", func(w http.ResponseWriter, r *http.Request) {
-		appHandler.DiagnosticsHandler(w, r, app.SlackService, app.Jobs)
+		appHandler.DiagnosticsHandler(w, r, app.slack(), app.Jobs)
 	}).Methods("GET")
 	admin.HandleFunc("/diagnostics/jobs/{name}/run", func(w http.ResponseWriter, r *http.Request) {
 		appHandler.RunJobHandler(w, r, app.Jobs)
 	}).Methods("POST")
 	admin.HandleFunc("/configuration", func(w http.ResponseWriter, r *http.Request) {
-		appHandler.ConfigurationHandler(w, r, app.SlackService)
+		appHandler.ConfigurationHandler(w, r, app.slack())
 	}).Methods("GET", "POST")
 }

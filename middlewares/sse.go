@@ -5,7 +5,12 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+	"time"
 )
+
+// clientBuffer is how many undelivered messages a slow client may queue before
+// new messages to it are dropped. Dropping keeps NotifyAll non-blocking.
+const clientBuffer = 32
 
 type SSEServer struct {
 	Clients          map[chan string]bool
@@ -16,57 +21,68 @@ type SSEServer struct {
 func NewSSEServer() *SSEServer {
 	return &SSEServer{
 		Clients:          make(map[chan string]bool),
-		ConnectionStatus: make(map[string]map[string]string), // Initialize the connection status map
+		ConnectionStatus: make(map[string]map[string]string),
 	}
 }
 
 func (s *SSEServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		http.Error(w, "Streaming unsupported!", http.StatusInternalServerError)
-		return
-	}
+	rc := http.NewResponseController(w)
+	// SSE streams are long-lived: opt out of the server-wide WriteTimeout.
+	_ = rc.SetWriteDeadline(time.Time{})
 
-	notificationChan := make(chan string)
+	notificationChan := make(chan string, clientBuffer)
 	s.mu.Lock()
 	s.Clients[notificationChan] = true
+	initial := make([][]byte, 0, len(s.ConnectionStatus))
+	for service, statusData := range s.ConnectionStatus {
+		msg, _ := json.Marshal(map[string]interface{}{"event": "connection-status", "service": service, "data": statusData})
+		initial = append(initial, msg)
+	}
 	s.mu.Unlock()
 
 	defer func() {
 		s.mu.Lock()
 		delete(s.Clients, notificationChan)
 		s.mu.Unlock()
-		close(notificationChan)
 	}()
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
-
-	// Send initial status
-	s.mu.Lock()
-	for service, statusData := range s.ConnectionStatus {
-		statusMsg, _ := json.Marshal(map[string]interface{}{
-			"event":   "connection-status",
-			"service": service,
-			"data":    statusData,
-		})
-		_, _ = fmt.Fprintf(w, "data: %s\n\n", statusMsg)
-		flusher.Flush()
+	w.WriteHeader(http.StatusOK)
+	for _, m := range initial { // network writes happen outside the lock
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", m)
 	}
-	s.mu.Unlock()
+	if err := rc.Flush(); err != nil {
+		return
+	}
 
+	heartbeat := time.NewTicker(25 * time.Second) // keeps proxies from idling the stream out
+	defer heartbeat.Stop()
 	for {
 		select {
 		case msg := <-notificationChan:
-			_, _ = fmt.Fprintf(w, "data: %s\n\n", msg)
-			flusher.Flush()
+			if _, err := fmt.Fprintf(w, "data: %s\n\n", msg); err != nil {
+				return
+			}
+			if err := rc.Flush(); err != nil {
+				return
+			}
+		case <-heartbeat.C:
+			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
+				return
+			}
+			if err := rc.Flush(); err != nil {
+				return
+			}
 		case <-r.Context().Done():
 			return
 		}
 	}
 }
 
+// NotifyAll broadcasts to every client without blocking: a client whose buffer
+// is full misses the message rather than stalling the caller (the poller).
 func (s *SSEServer) NotifyAll(message string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -74,21 +90,22 @@ func (s *SSEServer) NotifyAll(message string) {
 	var msgData map[string]interface{}
 	if err := json.Unmarshal([]byte(message), &msgData); err == nil {
 		if event, ok := msgData["event"].(string); ok && event == "connection-status" {
-			// A malformed status message is still broadcast below; it just isn't cached.
 			data, okData := msgData["data"].(map[string]interface{})
 			service, okService := data["service"].(string)
 			if okData && okService {
-				// Convert interface{} map to map[string]string
 				statusMap := make(map[string]string)
 				for k, v := range data {
 					statusMap[k] = fmt.Sprintf("%v", v)
 				}
-				s.ConnectionStatus[service] = statusMap // Store the latest status
+				s.ConnectionStatus[service] = statusMap
 			}
 		}
 	}
 
 	for client := range s.Clients {
-		client <- message
+		select {
+		case client <- message:
+		default: // slow or departed client: drop
+		}
 	}
 }

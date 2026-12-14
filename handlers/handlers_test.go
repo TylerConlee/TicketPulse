@@ -8,7 +8,6 @@ import (
 
 	"github.com/TylerConlee/TicketPulse/db"
 	"github.com/TylerConlee/TicketPulse/models"
-	"github.com/TylerConlee/TicketPulse/services/mocks"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -33,21 +32,6 @@ func TestNewAppHandler(t *testing.T) {
 
 	assert.NotNil(t, handler)
 	assert.Equal(t, database, handler.DB)
-}
-
-func TestNewAppHandlerWithServices(t *testing.T) {
-	database := setupHandlersTestDB(t)
-	defer func() { _ = database.Close() }()
-
-	mockSlack := new(mocks.MockSlackService)
-	mockZendesk := new(mocks.MockZendeskClient)
-
-	handler := NewAppHandlerWithServices(database, mockSlack, mockZendesk)
-
-	assert.NotNil(t, handler)
-	assert.Equal(t, database, handler.DB)
-	assert.Equal(t, mockSlack, handler.SlackService)
-	assert.Equal(t, mockZendesk, handler.Zendesk)
 }
 
 func TestGetUserIDFromContext(t *testing.T) {

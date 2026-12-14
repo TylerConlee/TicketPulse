@@ -284,3 +284,38 @@ func TestTagExtractionFromAlerts(t *testing.T) {
 		})
 	}
 }
+
+func TestScheduleDue(t *testing.T) {
+	la, err := time.LoadLocation("America/Los_Angeles")
+	require.NoError(t, err)
+	at := func(h, m int) time.Time { return time.Date(2026, 12, 14, h, m, 0, 0, la) }
+	tests := []struct {
+		name string
+		now  time.Time
+		want bool
+	}{
+		{"one minute before", at(8, 59), false},
+		{"exactly on time", at(9, 0), true},
+		{"a slow tick 3 minutes late (missed before)", at(9, 3), true},
+		{"after a restart two hours late", at(11, 0), true},
+		{"past the catch-up window", at(15, 1), false},
+		{"late evening", at(23, 59), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			due, today := scheduleDue(tt.now.UTC(), la, 9, 0)
+			assert.Equal(t, tt.want, due)
+			assert.Equal(t, time.Date(2026, 12, 14, 0, 0, 0, 0, la), today)
+		})
+	}
+}
+
+func TestSummaryRetryBackoff(t *testing.T) {
+	s := &SchedulerService{}
+	now := time.Now()
+	assert.True(t, s.retryAllowed(1, now))
+	s.noteAttempt(1, now)
+	assert.False(t, s.retryAllowed(1, now.Add(time.Minute)))
+	assert.True(t, s.retryAllowed(1, now.Add(summaryRetryInterval)))
+	assert.True(t, s.retryAllowed(2, now), "other users are unaffected")
+}

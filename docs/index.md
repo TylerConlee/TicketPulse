@@ -12,7 +12,7 @@ It works with any Zendesk account. Everything specific to your company, such as 
 | Important tickets get lost in the queue | Alert rules post to Slack channels when tickets match a tag and/or conditions (organization, priority, status, group, custom field). |
 | Nobody knows who picked an alert up | An **Acknowledge** button in Slack assigns the ticket and logs who responded and how fast. |
 | Account risk is invisible until a renewal | Scores each Zendesk organization's health from its tickets, escalations, SLA breaches and CSAT, flags renewals, and alerts on watched accounts. |
-| Agents start the day without context | Optional daily summaries in Slack DMs: unread updates, open tickets with active SLAs, new CSAT ratings. |
+| Agents start the day without context | Optional daily summaries in Slack DMs: tickets waiting on your reply, open tickets with active SLAs, new CSAT ratings. |
 
 ## How it works
 

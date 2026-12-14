@@ -59,6 +59,9 @@ func (cf *CommentFetcher) FetchBatch(ctx context.Context, ticketIDs []int64) map
 		return make(map[int64]CommentInfo)
 	}
 
+	if cf.workerCount < 1 {
+		cf.workerCount = 1
+	}
 	jobs := make(chan int64, len(ticketIDs))
 	results := make(chan CommentInfo, len(ticketIDs))
 
@@ -106,11 +109,15 @@ func (cf *CommentFetcher) worker(ctx context.Context, jobs <-chan int64, results
 		default:
 		}
 
-		// Rate limiting - sleep before making the request
-		time.Sleep(cf.rateLimit)
+		// Rate limiting - pause before making the request
+		select {
+		case <-ctx.Done():
+			results <- CommentInfo{TicketID: ticketID, Error: ctx.Err()}
+			continue
+		case <-time.After(cf.rateLimit):
+		}
 
-		// Fetch the comment info
-		lastTime, isEndUser, err := cf.zc.GetLastPublicCommentTime(ticketID)
+		lastTime, isEndUser, err := cf.zc.GetLastPublicCommentTime(ctx, ticketID)
 		if err != nil {
 			log.Printf("CommentFetcher: Error fetching comments for ticket %d: %v", ticketID, err)
 		}
@@ -122,82 +129,4 @@ func (cf *CommentFetcher) worker(ctx context.Context, jobs <-chan int64, results
 			Error:                 err,
 		}
 	}
-}
-
-// FetchSingle fetches comment information for a single ticket.
-// Useful for when you only need one ticket's info.
-func (cf *CommentFetcher) FetchSingle(ctx context.Context, ticketID int64) CommentInfo {
-	select {
-	case <-ctx.Done():
-		return CommentInfo{
-			TicketID: ticketID,
-			Error:    ctx.Err(),
-		}
-	default:
-	}
-
-	lastTime, isEndUser, err := cf.zc.GetLastPublicCommentTime(ticketID)
-	return CommentInfo{
-		TicketID:              ticketID,
-		LastPublicCommentTime: lastTime,
-		IsEndUser:             isEndUser,
-		Error:                 err,
-	}
-}
-
-// FilterTicketsNeedingCommentCheck returns ticket IDs that need comment checking.
-// A ticket needs checking if it was updated after the last poll time.
-func FilterTicketsNeedingCommentCheck(tickets []TicketContext, lastPollTime time.Time) []int64 {
-	var result []int64
-	for i := range tickets {
-		tc := &tickets[i]
-		if tc.Ticket.UpdatedAt != nil && tc.Ticket.UpdatedAt.After(lastPollTime) {
-			result = append(result, tc.Ticket.ID)
-		}
-	}
-	return result
-}
-
-// CommentCache provides a way to cache comment info alongside ticket contexts.
-type CommentCache struct {
-	mu    sync.RWMutex
-	cache map[int64]CommentInfo
-}
-
-// NewCommentCache creates a new CommentCache.
-func NewCommentCache() *CommentCache {
-	return &CommentCache{
-		cache: make(map[int64]CommentInfo),
-	}
-}
-
-// Load retrieves comment info from the cache.
-func (c *CommentCache) Load(ticketID int64) (CommentInfo, bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	info, ok := c.cache[ticketID]
-	return info, ok
-}
-
-// Store saves comment info to the cache.
-func (c *CommentCache) Store(ticketID int64, info CommentInfo) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.cache[ticketID] = info
-}
-
-// LoadAll loads multiple comment infos from a map.
-func (c *CommentCache) LoadAll(infos map[int64]CommentInfo) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for id, info := range infos {
-		c.cache[id] = info
-	}
-}
-
-// Clear removes all entries from the cache.
-func (c *CommentCache) Clear() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.cache = make(map[int64]CommentInfo)
 }

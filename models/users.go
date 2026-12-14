@@ -171,7 +171,7 @@ func GetAllUsers(db db.Database) ([]User, error) {
 		}
 		users = append(users, user)
 	}
-	return users, nil
+	return users, rows.Err()
 }
 
 // GetAllUsersPaginated retrieves users with LIMIT and OFFSET for pagination.
@@ -191,7 +191,7 @@ func GetAllUsersPaginated(db db.Database, limit, offset int) ([]User, error) {
 		}
 		users = append(users, user)
 	}
-	return users, nil
+	return users, rows.Err()
 }
 
 func IsFirstUser(db db.Database) bool {
@@ -265,7 +265,7 @@ func GetTagAlertsByUser(db db.Database, userID int) ([]TagAlert, error) {
 		}
 		alerts = append(alerts, alert)
 	}
-	return alerts, nil
+	return alerts, rows.Err()
 }
 
 // GetTagAlertByID retrieves a single tag alert by its ID.
@@ -312,39 +312,7 @@ func GetAllTagAlerts(db db.Database) ([]TagAlert, error) {
 		alert.User = user
 		alerts = append(alerts, alert)
 	}
-	return alerts, nil
-}
-
-// GetAllTagAlertsPaginated retrieves tag alerts with LIMIT and OFFSET for pagination.
-func GetAllTagAlertsPaginated(db db.Database, limit, offset int) ([]TagAlert, error) {
-	rows, err := db.Query(`
-		SELECT 
-			uta.id, uta.tag, uta.slack_channel_id, uta.slack_channel_name, uta.alert_type, uta.conditions,
-			u.id, u.name, u.email 
-		FROM 
-			user_tag_alerts uta 
-		INNER JOIN 
-			users u ON uta.user_id = u.id
-		ORDER BY uta.id
-		LIMIT ? OFFSET ?
-	`, limit, offset)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-
-	var alerts []TagAlert
-	for rows.Next() {
-		var alert TagAlert
-		var user User
-		err = rows.Scan(&alert.ID, &alert.Tag, &alert.SlackChannelID, &alert.SlackChannelName, &alert.AlertType, &alert.Conditions, &user.ID, &user.Name, &user.Email)
-		if err != nil {
-			return nil, err
-		}
-		alert.User = user
-		alerts = append(alerts, alert)
-	}
-	return alerts, nil
+	return alerts, rows.Err()
 }
 
 // UpdateDailySummarySettings updates the user's daily summary settings.
@@ -401,7 +369,7 @@ func GetUsersWithDailySummaryEnabled(db db.Database) ([]User, error) {
 
 		users = append(users, user)
 	}
-	return users, nil
+	return users, rows.Err()
 }
 
 // UpdateWorkDaySettings updates the user's work day settings.

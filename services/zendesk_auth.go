@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -397,7 +398,71 @@ func newZendeskHTTPClient(base *http.Client, auth ZendeskAuthenticator) *http.Cl
 	return &http.Client{Transport: &zendeskAuthTransport{base: rt, auth: auth}, Timeout: timeout}
 }
 
+// maxRateLimitRetries is how many times a request rate-limited by Zendesk
+// (HTTP 429) is retried after waiting for its Retry-After.
+const maxRateLimitRetries = 3
+
+// maxRetryAfter caps a single wait so a misbehaving header can't stall polling.
+const maxRetryAfter = 60 * time.Second
+
+// rateLimitSleep waits for d or until ctx ends; tests replace it.
+var rateLimitSleep = func(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+// retryAfter reads Retry-After (seconds), defaulting to 10s.
+func retryAfter(resp *http.Response) time.Duration {
+	if secs, err := strconv.Atoi(strings.TrimSpace(resp.Header.Get("Retry-After"))); err == nil && secs >= 0 {
+		d := time.Duration(secs) * time.Second
+		if d > maxRetryAfter {
+			d = maxRetryAfter
+		}
+		return d
+	}
+	return 10 * time.Second
+}
+
+// RoundTrip retries requests Zendesk rate-limits (429) after the Retry-After
+// it asks for. A 429 means Zendesk did not process the request, so any method
+// is safe to resend.
 func (t *zendeskAuthTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	for attempt := 0; ; attempt++ {
+		attemptReq := req
+		if attempt > 0 {
+			attemptReq = req.Clone(req.Context())
+			if req.Body != nil {
+				if req.GetBody == nil {
+					return nil, errors.New("zendesk rate limit: cannot resend request body")
+				}
+				b, err := req.GetBody()
+				if err != nil {
+					return nil, err
+				}
+				attemptReq.Body = b
+			}
+		}
+		resp, err := t.roundTripAuthed(attemptReq)
+		if err != nil || resp.StatusCode != http.StatusTooManyRequests || attempt == maxRateLimitRetries {
+			return resp, err
+		}
+		wait := retryAfter(resp)
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+		logging.Debug(logging.AreaZendesk, "Zendesk rate limit on %s %s; retrying in %s (attempt %d)", req.Method, req.URL.Path, wait, attempt+1)
+		if err := rateLimitSleep(req.Context(), wait); err != nil {
+			return nil, err
+		}
+	}
+}
+
+func (t *zendeskAuthTransport) roundTripAuthed(req *http.Request) (*http.Response, error) {
 	first := req.Clone(req.Context())
 	if err := t.auth.Apply(req.Context(), first); err != nil {
 		return nil, err

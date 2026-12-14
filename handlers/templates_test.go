@@ -27,11 +27,9 @@ func chdirRepoRoot(t *testing.T) {
 	t.Cleanup(func() { os.Chdir(wd) })
 }
 
-func renderPage(t *testing.T, page string, data map[string]interface{}) string {
+func renderTestPage(t *testing.T, page string, data map[string]interface{}) string {
 	t.Helper()
-	tpl, err := template.New("").Funcs(funcMap).ParseFiles("templates/layout.html", page)
-	require.NoError(t, err)
-	tpl, err = tpl.ParseGlob("templates/partials/*.html")
+	tpl, err := loadTemplate("templates/layout.html", page)
 	require.NoError(t, err)
 	var buf bytes.Buffer
 	require.NoError(t, tpl.ExecuteTemplate(&buf, "layout.html", data), page)
@@ -80,7 +78,7 @@ func TestTemplates_Diagnostics(t *testing.T) {
 	d["Jobs"] = runner.Statuses()
 	d["JobQueued"] = "Zendesk polling"
 
-	out := renderPage(t, "templates/admin/diagnostics.html", d)
+	out := renderTestPage(t, "templates/admin/diagnostics.html", d)
 	require.Contains(t, out, "Skipped alerts")
 	require.Contains(t, out, "Switch to OAuth")
 	require.Contains(t, out, "Background jobs")
@@ -100,7 +98,7 @@ func TestTemplates_Configuration(t *testing.T) {
 	d["SLAMaxBreachAge"] = 24
 	d["Timezones"] = timezoneOptions("Europe/Berlin")
 	d["DisplayTimezone"] = "Europe/Berlin"
-	out := renderPage(t, "templates/admin/configuration.html", d)
+	out := renderTestPage(t, "templates/admin/configuration.html", d)
 	require.Contains(t, out, `<option value="Europe/Berlin" selected>`)
 	require.Contains(t, out, `value="api_token" class="mt-0.5" checked`, "legacy mode preselected when only a token exists")
 	require.Contains(t, out, "SLA alert thresholds")
@@ -139,13 +137,13 @@ func TestTemplates_Accounts(t *testing.T) {
 	d["Sort"] = ""
 	d["Subdomain"] = "acme"
 	d["TotalSynced"] = 1
-	out := renderPage(t, "templates/accounts/index.html", d)
+	out := renderTestPage(t, "templates/accounts/index.html", d)
 	require.Contains(t, out, "Acme")
 	require.Contains(t, out, "$250,000")
 	require.Contains(t, out, "High-priority tickets open")
 
 	d["CSEnabled"] = false
-	require.Contains(t, renderPage(t, "templates/accounts/index.html", d), "Customer Success is turned off")
+	require.Contains(t, renderTestPage(t, "templates/accounts/index.html", d), "Customer Success is turned off")
 }
 
 func TestTemplates_AccountDetail(t *testing.T) {
@@ -160,7 +158,7 @@ func TestTemplates_AccountDetail(t *testing.T) {
 	d["Users"] = []models.User{{ID: 1, Name: "Olive"}}
 	d["SlackChannels"] = buildChannelList(nil)
 	d["Tickets"] = []services.TicketSummary{{ID: 9, Subject: "Login broken", Status: "open", Priority: "urgent", UpdatedAt: time.Now()}}
-	out := renderPage(t, "templates/accounts/detail.html", d)
+	out := renderTestPage(t, "templates/accounts/detail.html", d)
 	require.Contains(t, out, "Why this score")
 	require.Contains(t, out, "Login broken")
 	require.Contains(t, out, "Renewal at risk")
@@ -178,7 +176,7 @@ func TestTemplates_CSSettings(t *testing.T) {
 	d["Weekdays"] = []string{"Monday"}
 	d["SyncedOrgs"] = 3
 	d["OrgFields"] = []services.OrgField{{Key: "renewal", Title: "Renewal date", Type: "date", Active: true}}
-	out := renderPage(t, "templates/admin/customer_success.html", d)
+	out := renderTestPage(t, "templates/admin/customer_success.html", d)
 	require.Contains(t, out, "Organization field mapping")
 	require.Contains(t, out, `value="legacy_field" selected`, "a mapped field missing from Zendesk stays visible")
 }
@@ -187,7 +185,7 @@ func TestTemplates_BoardAndAlerts(t *testing.T) {
 	chdirRepoRoot(t)
 	d := baseData("Live SLA Board")
 	d["Subdomain"] = "acme"
-	require.Contains(t, renderPage(t, "templates/board.html", d), "boardColumns")
+	require.Contains(t, renderTestPage(t, "templates/board.html", d), "boardColumns")
 
 	tpl, err := template.New("").Funcs(funcMap).ParseFiles("templates/layout.html", "templates/alerts/index.html")
 	require.NoError(t, err)
@@ -203,4 +201,34 @@ func TestTemplates_BoardAndAlerts(t *testing.T) {
 	require.Contains(t, buf.String(), "Any tag")
 	require.Contains(t, buf.String(), "Priority: urgent")
 	require.Contains(t, buf.String(), "Preview on last 7 days")
+}
+
+func TestTemplatesAreParsedOnce(t *testing.T) {
+	chdirRepoRoot(t)
+	t.Setenv("TEMPLATE_RELOAD", "")
+	a, err := loadTemplate("templates/layout.html", "templates/profile.html")
+	require.NoError(t, err)
+	b, err := loadTemplate("templates/layout.html", "templates/profile.html")
+	require.NoError(t, err)
+	require.Same(t, a, b)
+
+	t.Setenv("TEMPLATE_RELOAD", "true")
+	c, err := loadTemplate("templates/layout.html", "templates/profile.html")
+	require.NoError(t, err)
+	require.NotSame(t, a, c)
+}
+
+func TestEveryPageTemplateParses(t *testing.T) {
+	chdirRepoRoot(t)
+	for _, files := range [][]string{
+		{"templates/layout.html", "templates/dashboard.html"},
+		{"templates/layout.html", "templates/profile.html"},
+		{"templates/layout.html", "templates/alerts/index.html"},
+		{"templates/layout.html", "templates/alerts/history.html"},
+		{"templates/setup/wizard.html"},
+		{"templates/login.html"},
+	} {
+		_, err := loadTemplate(files...)
+		require.NoError(t, err, files)
+	}
 }

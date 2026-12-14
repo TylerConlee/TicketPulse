@@ -237,12 +237,12 @@ func (s *CSService) ScoreAccounts(ctx context.Context, cfg *CustomerSuccessSetti
 	if err != nil {
 		return nil, err
 	}
-	today := now.UTC()
+	snaps := make([]models.HealthSnapshot, len(scored))
 	for i := range scored {
-		a := &scored[i]
-		if err := models.SaveHealthSnapshot(ctx, s.db, a.OrgID, today, a.Health.Score, a.Health.Band); err != nil {
-			return nil, err
-		}
+		snaps[i] = models.HealthSnapshot{OrgID: scored[i].OrgID, Score: scored[i].Health.Score, Band: scored[i].Health.Band}
+	}
+	if err := models.SaveHealthSnapshots(ctx, s.db, now.UTC(), snaps); err != nil {
+		return nil, err
 	}
 	return scored, nil
 }
@@ -261,31 +261,49 @@ func BuildScoredAccounts(ctx context.Context, database db.Database, cfg *Custome
 
 	out := make([]ScoredAccount, 0, len(rows))
 	for i := range rows {
-		r := &rows[i]
-		act := activity[r.OrgID]
-		if act == nil {
-			act = &models.OrgActivity{OrgID: r.OrgID}
-		}
-		in := AccountActivity{
-			OpenTickets: act.OpenTickets, UrgentOpen: act.UrgentOpen, EscalatedOpen: act.EscalatedOpen,
-			SLABreaches30d: act.SLABreaches30d, GoodCSAT90d: act.GoodCSAT90d, BadCSAT90d: act.BadCSAT90d,
-			Tickets30d: act.Tickets30d, Tickets90dBefore: act.Tickets90dBefore,
-			HasTicketHistory: act.TotalTickets > 0, RenewalWindowDays: cfg.RenewalWindowDays,
-		}
-		if act.LastTicketAt.Valid {
-			in.LastTicketAt, _ = time.Parse(models.SQLiteTime, act.LastTicketAt.String)
-		}
-		if rd, ok := ParseRenewalDate(r.RenewalDate); ok {
-			in.RenewalDate = rd
-		}
-		out = append(out, ScoredAccount{
-			CSAccountRow: *r,
-			Activity:     act,
-			Health:       ScoreAccount(&in, &cfg.Weights, cfg.SilenceDays, now),
-			Owner:        resolveOwner(r, users),
-		})
+		out = append(out, scoreAccountRow(&rows[i], activity[rows[i].OrgID], users, cfg, now))
 	}
 	return out, nil
+}
+
+// BuildScoredAccount computes health for one account. The account page used
+// to score every account to show one.
+func BuildScoredAccount(ctx context.Context, database db.Database, cfg *CustomerSuccessSettings, now time.Time, orgID int64) (*ScoredAccount, error) {
+	row, err := models.GetCSAccount(ctx, database, orgID)
+	if err != nil {
+		return nil, err
+	}
+	act, err := models.GetOrgActivityFor(ctx, database, now, cfg.EscalationTags, orgID)
+	if err != nil {
+		return nil, err
+	}
+	users, _ := models.GetAllUsers(database)
+	a := scoreAccountRow(row, act, users, cfg, now)
+	return &a, nil
+}
+
+func scoreAccountRow(r *models.CSAccountRow, act *models.OrgActivity, users []models.User, cfg *CustomerSuccessSettings, now time.Time) ScoredAccount {
+	if act == nil {
+		act = &models.OrgActivity{OrgID: r.OrgID}
+	}
+	in := AccountActivity{
+		OpenTickets: act.OpenTickets, UrgentOpen: act.UrgentOpen, EscalatedOpen: act.EscalatedOpen,
+		SLABreaches30d: act.SLABreaches30d, GoodCSAT90d: act.GoodCSAT90d, BadCSAT90d: act.BadCSAT90d,
+		Tickets30d: act.Tickets30d, Tickets90dBefore: act.Tickets90dBefore,
+		HasTicketHistory: act.TotalTickets > 0, RenewalWindowDays: cfg.RenewalWindowDays,
+	}
+	if act.LastTicketAt.Valid {
+		in.LastTicketAt, _ = time.Parse(models.SQLiteTime, act.LastTicketAt.String)
+	}
+	if rd, ok := ParseRenewalDate(r.RenewalDate); ok {
+		in.RenewalDate = rd
+	}
+	return ScoredAccount{
+		CSAccountRow: *r,
+		Activity:     act,
+		Health:       ScoreAccount(&in, &cfg.Weights, cfg.SilenceDays, now),
+		Owner:        resolveOwner(r, users),
+	}
 }
 
 // resolveOwner prefers a TicketPulse-assigned owner, then the mapped Zendesk
@@ -366,14 +384,17 @@ func (s *CSService) alertNewTickets(ctx context.Context, cfg *CustomerSuccessSet
 // alertAccountChanges handles health drops, silence and renewal windows.
 func (s *CSService) alertAccountChanges(ctx context.Context, cfg *CustomerSuccessSettings, accounts []ScoredAccount, now time.Time) int {
 	sent := 0
-	weekAgo := now.AddDate(0, 0, -7)
+	weekAgo, err := models.GetScoresOn(ctx, s.db, now.AddDate(0, 0, -7))
+	if err != nil {
+		log.Printf("Customer Success: loading last week's scores: %v", err)
+	}
 	for i := range accounts {
 		a := &accounts[i]
 		channel := accountChannel(a, cfg)
 		relevant := a.Watched || a.Health.InRenewal
 
 		if relevant && channel != "" {
-			if prev, ok := models.GetScoreOn(ctx, s.db, a.OrgID, weekAgo); ok && prev-a.Health.Score >= cfg.HealthDropThreshold {
+			if prev, ok := weekAgo[a.OrgID]; ok && prev-a.Health.Score >= cfg.HealthDropThreshold {
 				ref := now.UTC().Format("2006-01-02")
 				if fresh, _ := models.TryRecordCSAlert(ctx, s.db, a.OrgID, CSAlertHealthDrop, ref); fresh {
 					text := fmt.Sprintf(":chart_with_downwards_trend: *%s* health dropped from %d to %d this week.%s",
@@ -482,6 +503,7 @@ func BuildDigestBlocks(ctx context.Context, database db.Database, owner *models.
 			len(accounts), atRisk, watch, renewing)),
 		slack.NewDividerBlock(),
 	}
+	weekAgo, _ := models.GetScoresOn(ctx, database, now.AddDate(0, 0, -7))
 	shown := 0
 	for i := range accounts {
 		a := &accounts[i]
@@ -492,7 +514,7 @@ func BuildDigestBlocks(ctx context.Context, database db.Database, owner *models.
 			continue
 		}
 		change := ""
-		if prev, ok := models.GetScoreOn(ctx, database, a.OrgID, now.AddDate(0, 0, -7)); ok && prev != a.Health.Score {
+		if prev, ok := weekAgo[a.OrgID]; ok && prev != a.Health.Score {
 			change = fmt.Sprintf(" (%+d this week)", a.Health.Score-prev)
 		}
 		line := fmt.Sprintf("*<%s|%s>*: %d/100 %s%s", accountURL(a.OrgID), a.Name, a.Health.Score, BandLabel(a.Health.Band), change)

@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nukosuke/go-zendesk/zendesk"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestNewCommentFetcher(t *testing.T) {
@@ -56,84 +56,6 @@ func TestCommentInfo_Fields(t *testing.T) {
 	assert.Nil(t, info.Error)
 }
 
-func TestCommentCache(t *testing.T) {
-	cache := NewCommentCache()
-
-	assert.NotNil(t, cache)
-
-	// Store a value
-	info := CommentInfo{
-		TicketID:              100,
-		LastPublicCommentTime: time.Now(),
-		IsEndUser:             true,
-	}
-	cache.Store(100, info)
-
-	// Load the value
-	loaded, ok := cache.Load(100)
-	assert.True(t, ok)
-	assert.Equal(t, info.TicketID, loaded.TicketID)
-	assert.Equal(t, info.IsEndUser, loaded.IsEndUser)
-
-	// Load non-existent
-	_, ok = cache.Load(999)
-	assert.False(t, ok)
-}
-
-func TestCommentCache_LoadAll(t *testing.T) {
-	cache := NewCommentCache()
-
-	infos := map[int64]CommentInfo{
-		1: {TicketID: 1, IsEndUser: true},
-		2: {TicketID: 2, IsEndUser: false},
-		3: {TicketID: 3, IsEndUser: true},
-	}
-
-	cache.LoadAll(infos)
-
-	for id, expected := range infos {
-		loaded, ok := cache.Load(id)
-		assert.True(t, ok)
-		assert.Equal(t, expected.TicketID, loaded.TicketID)
-		assert.Equal(t, expected.IsEndUser, loaded.IsEndUser)
-	}
-}
-
-func TestCommentCache_Clear(t *testing.T) {
-	cache := NewCommentCache()
-
-	cache.Store(1, CommentInfo{TicketID: 1})
-	cache.Store(2, CommentInfo{TicketID: 2})
-
-	cache.Clear()
-
-	_, ok := cache.Load(1)
-	assert.False(t, ok)
-	_, ok = cache.Load(2)
-	assert.False(t, ok)
-}
-
-func TestFilterTicketsNeedingCommentCheck(t *testing.T) {
-	lastPollTime := time.Now().Add(-10 * time.Minute)
-	recentTime := time.Now().Add(-5 * time.Minute)
-	oldTime := time.Now().Add(-20 * time.Minute)
-
-	tickets := []TicketContext{
-		{Ticket: zendesk.Ticket{ID: 1, UpdatedAt: &recentTime}}, // Should include
-		{Ticket: zendesk.Ticket{ID: 2, UpdatedAt: &oldTime}},    // Should not include
-		{Ticket: zendesk.Ticket{ID: 3, UpdatedAt: &recentTime}}, // Should include
-		{Ticket: zendesk.Ticket{ID: 4, UpdatedAt: nil}},         // Should not include (nil)
-	}
-
-	result := FilterTicketsNeedingCommentCheck(tickets, lastPollTime)
-
-	assert.Len(t, result, 2)
-	assert.Contains(t, result, int64(1))
-	assert.Contains(t, result, int64(3))
-	assert.NotContains(t, result, int64(2))
-	assert.NotContains(t, result, int64(4))
-}
-
 func TestCommentFetcher_ContextCancellation(t *testing.T) {
 	zc := &ZendeskClient{}
 	fetcher := NewCommentFetcherWithRateLimit(zc, 2, 100*time.Millisecond)
@@ -142,9 +64,24 @@ func TestCommentFetcher_ContextCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // Cancel immediately
 
-	result := fetcher.FetchSingle(ctx, 12345)
+	result := fetcher.FetchBatch(ctx, []int64{12345})[12345]
 
 	assert.Equal(t, int64(12345), result.TicketID)
 	assert.Error(t, result.Error)
 	assert.Equal(t, context.Canceled, result.Error)
+}
+
+func TestCommentFetcher_FetchBatch(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	f := &fakeCommentsZendesk{roles: map[int64]string{1: "agent", 2: "end-user"}}
+	f.comments = []fakeComment{{ID: 1, Public: true, AuthorID: 2, CreatedAt: now.Add(-time.Minute)}}
+	zc := newFakeZendeskClient(t, f)
+
+	got := NewCommentFetcherWithRateLimit(zc, 3, time.Millisecond).FetchBatch(context.Background(), []int64{10, 11, 12})
+	require.Len(t, got, 3)
+	for id, info := range got {
+		require.NoError(t, info.Error, id)
+		assert.True(t, info.IsEndUser)
+		assert.Equal(t, now.Add(-time.Minute), info.LastPublicCommentTime.UTC())
+	}
 }

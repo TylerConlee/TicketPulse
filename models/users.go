@@ -171,7 +171,7 @@ func GetAllUsers(db db.Database) ([]User, error) {
 		}
 		users = append(users, user)
 	}
-	return users, nil
+	return users, rows.Err()
 }
 
 // GetAllUsersPaginated retrieves users with LIMIT and OFFSET for pagination.
@@ -191,7 +191,7 @@ func GetAllUsersPaginated(db db.Database, limit, offset int) ([]User, error) {
 		}
 		users = append(users, user)
 	}
-	return users, nil
+	return users, rows.Err()
 }
 
 func IsFirstUser(db db.Database) bool {
@@ -265,7 +265,7 @@ func GetTagAlertsByUser(db db.Database, userID int) ([]TagAlert, error) {
 		}
 		alerts = append(alerts, alert)
 	}
-	return alerts, nil
+	return alerts, rows.Err()
 }
 
 // GetTagAlertByID retrieves a single tag alert by its ID.
@@ -312,7 +312,7 @@ func GetAllTagAlerts(db db.Database) ([]TagAlert, error) {
 		alert.User = user
 		alerts = append(alerts, alert)
 	}
-	return alerts, nil
+	return alerts, rows.Err()
 }
 
 // GetAllTagAlertsPaginated retrieves tag alerts with LIMIT and OFFSET for pagination.
@@ -344,7 +344,7 @@ func GetAllTagAlertsPaginated(db db.Database, limit, offset int) ([]TagAlert, er
 		alert.User = user
 		alerts = append(alerts, alert)
 	}
-	return alerts, nil
+	return alerts, rows.Err()
 }
 
 // UpdateDailySummarySettings updates the user's daily summary settings.
@@ -401,7 +401,7 @@ func GetUsersWithDailySummaryEnabled(db db.Database) ([]User, error) {
 
 		users = append(users, user)
 	}
-	return users, nil
+	return users, rows.Err()
 }
 
 // UpdateWorkDaySettings updates the user's work day settings.

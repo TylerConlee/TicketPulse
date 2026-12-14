@@ -245,6 +245,26 @@ func TestCSService_SyncScoresAndAlerts(t *testing.T) {
 	svc.SyncOnce(ctx)
 	assert.Len(t, notifier.all("C-ACME"), 1)
 	assert.Len(t, notifier.all("C-CS"), 1)
+
+	// Scoring one account (the account page) matches scoring them all.
+	cfg := LoadCustomerSuccessSettings(cc.Get)
+	all, err := BuildScoredAccounts(ctx, database, cfg, now)
+	require.NoError(t, err)
+	for i := range all {
+		one, err := BuildScoredAccount(ctx, database, cfg, now, all[i].OrgID)
+		require.NoError(t, err)
+		assert.Equal(t, all[i].Health, one.Health, "org %d", all[i].OrgID)
+		assert.Equal(t, *all[i].Activity, *one.Activity, "org %d", all[i].OrgID)
+	}
+	_, err = BuildScoredAccount(ctx, database, cfg, now, 999)
+	assert.Error(t, err)
+
+	scores, err := models.GetScoresOn(ctx, database, now)
+	require.NoError(t, err)
+	latest, err := models.GetCSAccount(ctx, database, 1)
+	require.NoError(t, err)
+	assert.Equal(t, int(latest.Score.Int64), scores[1])
+	assert.Len(t, scores, 2)
 }
 
 func TestCSService_BackfillDoesNotAlertOldTickets(t *testing.T) {

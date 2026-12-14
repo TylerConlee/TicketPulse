@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"encoding/json"
-	"html/template"
 	"log"
 	"net/http"
 	"sort"
@@ -48,11 +47,7 @@ func (h *AppHandler) AlertsPageHandler(w http.ResponseWriter, r *http.Request, s
 	data["TagAlerts"] = tagAlerts
 	data["AlertCount"] = len(tagAlerts)
 
-	t := template.Must(template.New("").Funcs(funcMap).ParseFiles("templates/layout.html", "templates/alerts/index.html"))
-	if err := t.ExecuteTemplate(w, "layout.html", data); err != nil {
-		log.Printf("Error rendering alerts template: %v", err)
-		http.Error(w, "Unable to render template", http.StatusInternalServerError)
-	}
+	renderPage(w, "layout.html", data, "templates/layout.html", "templates/alerts/index.html")
 }
 
 // AlertsAddHandler handles adding new tag alerts (supports multi alert-type).
@@ -269,11 +264,7 @@ func (h *AppHandler) AlertsHistoryHandler(w http.ResponseWriter, r *http.Request
 	data["PrevPage"] = page - 1
 	data["NextPage"] = page + 1
 
-	t := template.Must(template.ParseFiles("templates/layout.html", "templates/alerts/history.html"))
-	if err := t.ExecuteTemplate(w, "layout.html", data); err != nil {
-		log.Printf("Error rendering alert history template: %v", err)
-		http.Error(w, "Unable to render template", http.StatusInternalServerError)
-	}
+	renderPage(w, "layout.html", data, "templates/layout.html", "templates/alerts/history.html")
 }
 
 func buildChannelList(slackService *services.SlackService) []struct {

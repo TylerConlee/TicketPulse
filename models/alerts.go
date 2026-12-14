@@ -264,7 +264,7 @@ func GetCachedTags(db db.Database) ([]string, error) {
 		}
 		tags = append(tags, tag)
 	}
-	return tags, nil
+	return tags, rows.Err()
 }
 
 // UpdateTagAlert updates an existing tag alert's fields.
@@ -309,13 +309,13 @@ type AlertHistoryStats struct {
 }
 
 type TagCount struct {
-	Tag   string
-	Count int
+	Tag   string `db:"tag"`
+	Count int    `db:"cnt"`
 }
 
 type TypeCount struct {
-	AlertType string
-	Count     int
+	AlertType string `db:"alert_type"`
+	Count     int    `db:"cnt"`
 }
 
 // GetAlertHistoryStats returns aggregate statistics for a user's alert history.
@@ -338,30 +338,12 @@ func GetAlertHistoryStats(db db.Database, userID int, loc *time.Location) (Alert
 		return stats, err
 	}
 
-	tagRows, err := db.Query("SELECT tag, COUNT(*) as cnt FROM alert_logs WHERE user_id = ? GROUP BY tag ORDER BY cnt DESC LIMIT 5", userID)
-	if err == nil {
-		defer func() { _ = tagRows.Close() }()
-		for tagRows.Next() {
-			var tc TagCount
-			if err := tagRows.Scan(&tc.Tag, &tc.Count); err != nil {
-				return stats, err
-			}
-			stats.TopTags = append(stats.TopTags, tc)
-		}
+	if err := db.Select(&stats.TopTags, "SELECT tag, COUNT(*) AS cnt FROM alert_logs WHERE user_id = ? GROUP BY tag ORDER BY cnt DESC LIMIT 5", userID); err != nil {
+		return stats, err
 	}
-
-	typeRows, err := db.Query("SELECT alert_type, COUNT(*) as cnt FROM alert_logs WHERE user_id = ? GROUP BY alert_type ORDER BY cnt DESC LIMIT 5", userID)
-	if err == nil {
-		defer func() { _ = typeRows.Close() }()
-		for typeRows.Next() {
-			var tc TypeCount
-			if err := typeRows.Scan(&tc.AlertType, &tc.Count); err != nil {
-				return stats, err
-			}
-			stats.TopTypes = append(stats.TopTypes, tc)
-		}
+	if err := db.Select(&stats.TopTypes, "SELECT alert_type, COUNT(*) AS cnt FROM alert_logs WHERE user_id = ? GROUP BY alert_type ORDER BY cnt DESC LIMIT 5", userID); err != nil {
+		return stats, err
 	}
-
 	return stats, nil
 }
 
@@ -389,7 +371,7 @@ func GetAlertHistoryPaginated(db db.Database, userID, limit, offset int) ([]Aler
 		}
 		logs = append(logs, l)
 	}
-	return logs, total, nil
+	return logs, total, rows.Err()
 }
 
 // --- Skipped Alerts ---
@@ -475,30 +457,30 @@ func CreateDailyAlertLogSent(ctx context.Context, db db.Database, logDate string
 // --- Daily Alert Stats queries ---
 
 type DailyAlertTypeCount struct {
-	AlertType string
-	Count     int
+	AlertType string `db:"alert_type"`
+	Count     int    `db:"cnt"`
 }
 
 type DailyAlertChannelCount struct {
-	ChannelName string
-	Count       int
+	ChannelName string `db:"ch"`
+	Count       int    `db:"cnt"`
 }
 
 type DailyAlertTagCount struct {
-	Tag   string
-	Count int
+	Tag   string `db:"tag"`
+	Count int    `db:"cnt"`
 }
 
 type DailyTopTicket struct {
-	TicketID int64
-	Count    int
+	TicketID int64 `db:"ticket_id"`
+	Count    int   `db:"cnt"`
 }
 
 type DailySkippedGroup struct {
-	SkipReason string
-	Count      int
-	TicketIDs  []int64
-	Labels     []string
+	SkipReason string   `db:"skip_reason"`
+	Count      int      `db:"cnt"`
+	TicketIDs  []int64  `db:"-"`
+	Labels     []string `db:"-"` // Labels[i] belongs to TicketIDs[i]; "" when none
 }
 
 type DailyAckStats struct {
@@ -542,100 +524,47 @@ func GetDailyAlertSummary(ctx context.Context, database db.Database, date string
 		}
 	}
 
-	// By type
-	typeRows, err := database.Query(
-		"SELECT alert_type, COUNT(*) as cnt FROM alert_logs WHERE timestamp >= ? AND timestamp < ? GROUP BY alert_type ORDER BY cnt DESC", start, end)
-	if err == nil {
-		for typeRows.Next() {
-			var tc DailyAlertTypeCount
-			if err := typeRows.Scan(&tc.AlertType, &tc.Count); err != nil {
-				return nil, err
-			}
-			summary.ByType = append(summary.ByType, tc)
-		}
-		_ = typeRows.Close()
+	// sqlx's Select closes rows and checks rows.Err on every path. With a
+	// single pooled connection, a rows object left open by an early return
+	// would block every later query.
+	if err := database.Select(&summary.ByType,
+		"SELECT alert_type, COUNT(*) AS cnt FROM alert_logs WHERE timestamp >= ? AND timestamp < ? GROUP BY alert_type ORDER BY cnt DESC", start, end); err != nil {
+		return nil, err
 	}
-
-	// By channel (join with user_tag_alerts for channel name)
-	channelRows, err := database.Query(
-		`SELECT COALESCE(uta.slack_channel_name, uta.slack_channel_id) as ch, COUNT(*) as cnt
+	if err := database.Select(&summary.ByChannel,
+		`SELECT COALESCE(uta.slack_channel_name, uta.slack_channel_id) AS ch, COUNT(*) AS cnt
 		 FROM alert_logs al
 		 INNER JOIN user_tag_alerts uta ON al.user_id = uta.user_id AND al.tag = uta.tag AND al.alert_type = uta.alert_type
 		 WHERE al.timestamp >= ? AND al.timestamp < ?
-		 GROUP BY ch ORDER BY cnt DESC`, start, end)
-	if err == nil {
-		for channelRows.Next() {
-			var cc DailyAlertChannelCount
-			if err := channelRows.Scan(&cc.ChannelName, &cc.Count); err != nil {
-				return nil, err
-			}
-			summary.ByChannel = append(summary.ByChannel, cc)
-		}
-		_ = channelRows.Close()
+		 GROUP BY ch ORDER BY cnt DESC`, start, end); err != nil {
+		return nil, err
 	}
-
-	// By tag
-	tagRows, err := database.Query(
-		"SELECT tag, COUNT(*) as cnt FROM alert_logs WHERE timestamp >= ? AND timestamp < ? GROUP BY tag ORDER BY cnt DESC LIMIT 10", start, end)
-	if err == nil {
-		for tagRows.Next() {
-			var tc DailyAlertTagCount
-			if err := tagRows.Scan(&tc.Tag, &tc.Count); err != nil {
-				return nil, err
-			}
-			summary.ByTag = append(summary.ByTag, tc)
-		}
-		_ = tagRows.Close()
+	if err := database.Select(&summary.ByTag,
+		"SELECT tag, COUNT(*) AS cnt FROM alert_logs WHERE timestamp >= ? AND timestamp < ? GROUP BY tag ORDER BY cnt DESC LIMIT 10", start, end); err != nil {
+		return nil, err
 	}
-
-	// Top tickets
-	ticketRows, err := database.Query(
-		"SELECT ticket_id, COUNT(*) as cnt FROM alert_logs WHERE timestamp >= ? AND timestamp < ? GROUP BY ticket_id ORDER BY cnt DESC LIMIT 5", start, end)
-	if err == nil {
-		for ticketRows.Next() {
-			var tt DailyTopTicket
-			if err := ticketRows.Scan(&tt.TicketID, &tt.Count); err != nil {
-				return nil, err
-			}
-			summary.TopTickets = append(summary.TopTickets, tt)
-		}
-		_ = ticketRows.Close()
+	if err := database.Select(&summary.TopTickets,
+		"SELECT ticket_id, COUNT(*) AS cnt FROM alert_logs WHERE timestamp >= ? AND timestamp < ? GROUP BY ticket_id ORDER BY cnt DESC LIMIT 5", start, end); err != nil {
+		return nil, err
 	}
-
-	// Skipped alerts grouped by reason
-	skipRows, err := database.Query(
-		`SELECT skip_reason, COUNT(*) as cnt FROM skipped_alerts
-		 WHERE created_at >= ? AND created_at < ? GROUP BY skip_reason ORDER BY cnt DESC`, start, end)
-	if err == nil {
-		for skipRows.Next() {
-			var sg DailySkippedGroup
-			if err := skipRows.Scan(&sg.SkipReason, &sg.Count); err != nil {
-				return nil, err
-			}
-			summary.Skipped = append(summary.Skipped, sg)
-		}
-		_ = skipRows.Close()
+	if err := database.Select(&summary.Skipped,
+		`SELECT skip_reason, COUNT(*) AS cnt FROM skipped_alerts
+		 WHERE created_at >= ? AND created_at < ? GROUP BY skip_reason ORDER BY cnt DESC`, start, end); err != nil {
+		return nil, err
 	}
-
-	// Fill in ticket IDs and labels for each skip reason
 	for i := range summary.Skipped {
-		reason := summary.Skipped[i].SkipReason
-		detailRows, err := database.Query(
-			`SELECT DISTINCT ticket_id, COALESCE(label, '') FROM skipped_alerts
-			 WHERE created_at >= ? AND created_at < ? AND skip_reason = ? LIMIT 20`, start, end, reason)
-		if err == nil {
-			for detailRows.Next() {
-				var tid int64
-				var label string
-				if err := detailRows.Scan(&tid, &label); err != nil {
-					return nil, err
-				}
-				summary.Skipped[i].TicketIDs = append(summary.Skipped[i].TicketIDs, tid)
-				if label != "" {
-					summary.Skipped[i].Labels = append(summary.Skipped[i].Labels, label)
-				}
-			}
-			_ = detailRows.Close()
+		var details []struct {
+			TicketID int64  `db:"ticket_id"`
+			Label    string `db:"label"`
+		}
+		if err := database.Select(&details,
+			`SELECT DISTINCT ticket_id, COALESCE(label, '') AS label FROM skipped_alerts
+			 WHERE created_at >= ? AND created_at < ? AND skip_reason = ? LIMIT 20`, start, end, summary.Skipped[i].SkipReason); err != nil {
+			return nil, err
+		}
+		for _, d := range details {
+			summary.Skipped[i].TicketIDs = append(summary.Skipped[i].TicketIDs, d.TicketID)
+			summary.Skipped[i].Labels = append(summary.Skipped[i].Labels, d.Label)
 		}
 	}
 

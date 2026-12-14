@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/TylerConlee/TicketPulse/db"
+	"github.com/jmoiron/sqlx"
 )
 
 // SQLiteTime is the timestamp format used for CS tables (UTC).
@@ -26,10 +27,30 @@ type CSOrg struct {
 	ZendeskUpdatedAt string  `db:"zendesk_updated_at"`
 }
 
+// inTx runs fn in one transaction: a page of hundreds of upserts then costs
+// one commit (and one fsync) instead of one per row.
+func inTx(ctx context.Context, database db.Database, fn func(tx *sqlx.Tx) error) error {
+	tx, err := database.GetDB().BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
 // UpsertCSOrgs stores organization snapshots.
 func UpsertCSOrgs(ctx context.Context, database db.Database, orgs []CSOrg) error {
+	return inTx(ctx, database, func(tx *sqlx.Tx) error {
+		return upsertCSOrgs(ctx, tx, orgs)
+	})
+}
+
+func upsertCSOrgs(ctx context.Context, tx *sqlx.Tx, orgs []CSOrg) error {
 	for _, o := range orgs {
-		_, err := database.ExecContext(ctx, `
+		_, err := tx.ExecContext(ctx, `
 			INSERT INTO cs_orgs (org_id, name, tags, renewal_date, contract_value, tier, owner_ref, zendesk_updated_at, synced_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
 			ON CONFLICT(org_id) DO UPDATE SET name=excluded.name, tags=excluded.tags, renewal_date=excluded.renewal_date,
@@ -58,10 +79,20 @@ type TicketFact struct {
 // UpsertTicketFacts stores ticket metadata and returns the IDs that were new.
 func UpsertTicketFacts(ctx context.Context, database db.Database, facts []TicketFact) (map[int64]bool, error) {
 	created := map[int64]bool{}
+	err := inTx(ctx, database, func(tx *sqlx.Tx) error {
+		var err error
+		created, err = upsertTicketFacts(ctx, tx, facts)
+		return err
+	})
+	return created, err
+}
+
+func upsertTicketFacts(ctx context.Context, tx *sqlx.Tx, facts []TicketFact) (map[int64]bool, error) {
+	created := map[int64]bool{}
 	for i := range facts {
 		f := &facts[i]
 		var exists int
-		_ = database.QueryRowContext(ctx, "SELECT 1 FROM cs_ticket_facts WHERE ticket_id = ?", f.TicketID).Scan(&exists)
+		_ = tx.QueryRowContext(ctx, "SELECT 1 FROM cs_ticket_facts WHERE ticket_id = ?", f.TicketID).Scan(&exists)
 		var org interface{}
 		if f.OrgID != 0 {
 			org = f.OrgID
@@ -70,7 +101,7 @@ func UpsertTicketFacts(ctx context.Context, database db.Database, facts []Ticket
 		if len(f.Tags) > 0 {
 			tags = " " + strings.ToLower(strings.Join(f.Tags, " ")) + " "
 		}
-		_, err := database.ExecContext(ctx, `
+		_, err := tx.ExecContext(ctx, `
 			INSERT INTO cs_ticket_facts (ticket_id, org_id, status, priority, csat, tags, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(ticket_id) DO UPDATE SET org_id=excluded.org_id, status=excluded.status, priority=excluded.priority,
@@ -111,6 +142,22 @@ type OrgActivity struct {
 
 // GetOrgActivity aggregates ticket facts per organization as of now.
 func GetOrgActivity(ctx context.Context, database db.Database, now time.Time, escalationTags []string) (map[int64]*OrgActivity, error) {
+	return getOrgActivity(ctx, database, now, escalationTags, 0)
+}
+
+// GetOrgActivityFor aggregates one organization's ticket facts.
+func GetOrgActivityFor(ctx context.Context, database db.Database, now time.Time, escalationTags []string, orgID int64) (*OrgActivity, error) {
+	m, err := getOrgActivity(ctx, database, now, escalationTags, orgID)
+	if err != nil {
+		return nil, err
+	}
+	if a, ok := m[orgID]; ok {
+		return a, nil
+	}
+	return &OrgActivity{OrgID: orgID}, nil
+}
+
+func getOrgActivity(ctx context.Context, database db.Database, now time.Time, escalationTags []string, onlyOrg int64) (map[int64]*OrgActivity, error) {
 	escalated := "0"
 	var args []interface{}
 	if len(escalationTags) > 0 {
@@ -133,8 +180,8 @@ func GetOrgActivity(ctx context.Context, database db.Database, now time.Time, es
 			SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END) AS tickets_prior,
 			COUNT(*) AS total_tickets,
 			MAX(created_at) AS last_ticket_at
-		FROM cs_ticket_facts WHERE org_id IS NOT NULL GROUP BY org_id`
-	args = append(args, d90, d90, d30, d120, d30)
+		FROM cs_ticket_facts WHERE org_id IS NOT NULL AND (? = 0 OR org_id = ?) GROUP BY org_id`
+	args = append(args, d90, d90, d30, d120, d30, onlyOrg, onlyOrg)
 
 	var rows []OrgActivity
 	if err := database.Select(&rows, query, args...); err != nil {
@@ -152,8 +199,8 @@ func GetOrgActivity(ctx context.Context, database db.Database, now time.Time, es
 	if err := database.Select(&breaches, `
 		SELECT f.org_id AS org_id, COUNT(*) AS n FROM cs_sla_breaches b
 		JOIN cs_ticket_facts f ON f.ticket_id = b.ticket_id
-		WHERE f.org_id IS NOT NULL AND b.breach_at >= ? AND b.breach_at <= ?
-		GROUP BY f.org_id`, d30, sqlTime(now)); err != nil {
+		WHERE f.org_id IS NOT NULL AND (? = 0 OR f.org_id = ?) AND b.breach_at >= ? AND b.breach_at <= ?
+		GROUP BY f.org_id`, onlyOrg, onlyOrg, d30, sqlTime(now)); err != nil {
 		return nil, err
 	}
 	for _, b := range breaches {
@@ -236,13 +283,26 @@ func SetAccountOwner(ctx context.Context, database db.Database, orgID int64, use
 	return err
 }
 
-// SaveHealthSnapshot stores today's score for an account.
-func SaveHealthSnapshot(ctx context.Context, database db.Database, orgID int64, date time.Time, score int, band string) error {
-	_, err := database.ExecContext(ctx, `
-		INSERT INTO cs_health_snapshots (org_id, snapshot_date, score, band) VALUES (?, ?, ?, ?)
-		ON CONFLICT(org_id, snapshot_date) DO UPDATE SET score=excluded.score, band=excluded.band`,
-		orgID, date.Format("2006-01-02"), score, band)
-	return err
+// HealthSnapshot is one account's score for a day.
+type HealthSnapshot struct {
+	OrgID int64
+	Score int
+	Band  string
+}
+
+// SaveHealthSnapshots stores many accounts' scores for a day in one transaction.
+func SaveHealthSnapshots(ctx context.Context, database db.Database, date time.Time, snaps []HealthSnapshot) error {
+	return inTx(ctx, database, func(tx *sqlx.Tx) error {
+		for _, sn := range snaps {
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO cs_health_snapshots (org_id, snapshot_date, score, band) VALUES (?, ?, ?, ?)
+				ON CONFLICT(org_id, snapshot_date) DO UPDATE SET score=excluded.score, band=excluded.band`,
+				sn.OrgID, date.Format("2006-01-02"), sn.Score, sn.Band); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // HealthPoint is one day of an account's health history.
@@ -260,12 +320,25 @@ func GetHealthHistory(ctx context.Context, database db.Database, orgID int64, si
 	return rows, err
 }
 
-// GetScoreOn returns an account's score on or before a date.
-func GetScoreOn(ctx context.Context, database db.Database, orgID int64, date time.Time) (int, bool) {
-	var score int
-	err := database.QueryRowContext(ctx, `SELECT score FROM cs_health_snapshots WHERE org_id = ? AND snapshot_date <= ?
-		ORDER BY snapshot_date DESC LIMIT 1`, orgID, date.Format("2006-01-02")).Scan(&score)
-	return score, err == nil
+// GetScoresOn returns every account's latest score on or before a date, in one
+// query (alerts and digests used to run one query per account).
+func GetScoresOn(ctx context.Context, database db.Database, date time.Time) (map[int64]int, error) {
+	var rows []struct {
+		OrgID int64 `db:"org_id"`
+		Score int   `db:"score"`
+	}
+	err := database.Select(&rows, `
+		SELECT h.org_id, h.score FROM cs_health_snapshots h
+		JOIN (SELECT org_id, MAX(snapshot_date) AS d FROM cs_health_snapshots WHERE snapshot_date <= ? GROUP BY org_id) latest
+		  ON latest.org_id = h.org_id AND latest.d = h.snapshot_date`, date.Format("2006-01-02"))
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64]int, len(rows))
+	for _, r := range rows {
+		out[r.OrgID] = r.Score
+	}
+	return out, nil
 }
 
 // WeekCount is tickets created in a week.

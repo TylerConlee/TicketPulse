@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"html/template"
 	"log"
 	"net/http"
 	"time"
@@ -173,12 +172,7 @@ func (h *AppHandler) ProfileHandler(w http.ResponseWriter, r *http.Request, slac
 	data["Timezones"] = timezoneOptions(profileTZ)
 
 	// Render the template
-	t := template.Must(template.ParseFiles("templates/layout.html", "templates/profile.html"))
-	if err := t.ExecuteTemplate(w, "layout.html", data); err != nil {
-		log.Printf("Error rendering template: %v", err)
-		http.Error(w, "Unable to render template", http.StatusInternalServerError)
-		return
-	}
+	renderPage(w, "layout.html", data, "templates/layout.html", "templates/profile.html")
 }
 
 // OnDemandSummaryHandler handles the on-demand summary generation.

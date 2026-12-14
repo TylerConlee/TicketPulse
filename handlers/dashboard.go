@@ -61,12 +61,7 @@ func (h *AppHandler) DashboardHandler(w http.ResponseWriter, r *http.Request, da
 	data["SlaDeadlineData"] = template.JS(slaDeadlineDataJSON)
 	data["TicketUpdateData"] = template.JS(ticketUpdateDataJSON)
 
-	t := template.Must(template.New("layout.html").Funcs(funcMap).ParseFiles("templates/layout.html", "templates/dashboard.html"))
-	if err := t.ExecuteTemplate(w, "layout.html", data); err != nil {
-		log.Printf("Error rendering template: %v", err)
-		http.Error(w, "Unable to render template", http.StatusInternalServerError)
-		return
-	}
+	renderPage(w, "layout.html", data, "templates/layout.html", "templates/dashboard.html")
 }
 
 // processAlertStatsForChart transforms the AlertStats data into a Chart.js-compatible format.

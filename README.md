@@ -4,7 +4,7 @@ TicketPulse is a Zendesk and Slack companion for support and customer success te
 
 TicketPulse is company-agnostic: it works with any Zendesk account. Anything company-specific (which organization fields hold renewal dates or contract value, which tags mean "escalated", SLA alert tiers) is configured in the web UI.
 
-**Documentation:** <https://tylerconlee.github.io/TicketPulse/> covers deployment, connecting Zendesk and Slack, every feature, and configuration. The source is in [`docs/`](docs/); to preview it locally, run `pip install -r docs/requirements.txt` and then `mkdocs serve`.
+**Documentation:** <https://tylerconlee.github.io/TicketPulse/> covers deployment, connecting Zendesk and Slack, every feature, and configuration. The source is in [`docs/`](docs/); to preview it locally, run `pip install -r docs/requirements.txt` and then `zensical serve`.
 
 ## Features
 

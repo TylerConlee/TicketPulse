@@ -17,6 +17,7 @@ type SLAAlertCache struct {
 	TicketID   int64     `db:"ticket_id"`
 	AlertType  string    `db:"alert_type"`
 	MetricType string    `db:"metric_type"`
+	Tag        string    `db:"tag"` // the rule's tag; "" for entries written before migration 012
 	BreachAt   time.Time `db:"breach_at"`
 	CreatedAt  time.Time `db:"created_at"`
 	Label      string    `db:"label"`
@@ -28,11 +29,11 @@ func CreateSLAAlertCache(ctx context.Context, db db.Database, cacheEntry *SLAAle
 		cacheEntry.UserID, cacheEntry.TicketID, cacheEntry.AlertType, cacheEntry.MetricType, cacheEntry.Label, cacheEntry.BreachAt.Format(time.RFC3339))
 
 	query := `
-        INSERT INTO sla_alert_cache (user_id, ticket_id, alert_type, metric_type, breach_at, label)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO sla_alert_cache (user_id, ticket_id, alert_type, metric_type, tag, breach_at, label)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         RETURNING id
     `
-	err := db.QueryRowContext(ctx, query, cacheEntry.UserID, cacheEntry.TicketID, cacheEntry.AlertType, cacheEntry.MetricType, DBTime(cacheEntry.BreachAt), cacheEntry.Label).Scan(&cacheEntry.ID)
+	err := db.QueryRowContext(ctx, query, cacheEntry.UserID, cacheEntry.TicketID, cacheEntry.AlertType, cacheEntry.MetricType, cacheEntry.Tag, DBTime(cacheEntry.BreachAt), cacheEntry.Label).Scan(&cacheEntry.ID)
 	if err != nil {
 		logging.Debug(logging.AreaCache, "CreateSLAAlertCache: FAILED - %v", err)
 		return fmt.Errorf("failed to create SLA alert cache entry: %w", err)
@@ -42,14 +43,23 @@ func CreateSLAAlertCache(ctx context.Context, db db.Database, cacheEntry *SLAAle
 	return nil
 }
 
-// GetSLAAlertCache retrieves an SLA alert cache entry by user, ticket, alert type, and metric type.
+// GetSLAAlertCache retrieves an SLA alert cache entry by user, ticket, alert
+// type and metric type, for entries not tied to a rule's tag.
 func GetSLAAlertCache(ctx context.Context, db db.Database, userID, ticketID int, alertType, metricType string) (*SLAAlertCache, error) {
-	logging.Debug(logging.AreaCache, "GetSLAAlertCache: looking up user=%d ticket=%d alertType=%s metricType=%s", userID, ticketID, alertType, metricType)
+	return GetSLAAlertCacheForTag(ctx, db, userID, ticketID, alertType, metricType, "")
+}
+
+// GetSLAAlertCacheForTag retrieves the de-duplication entry for one rule (its
+// tag), falling back to an untagged entry written before migration 012.
+func GetSLAAlertCacheForTag(ctx context.Context, db db.Database, userID, ticketID int, alertType, metricType, tag string) (*SLAAlertCache, error) {
+	logging.Debug(logging.AreaCache, "GetSLAAlertCache: looking up user=%d ticket=%d alertType=%s metricType=%s tag=%q", userID, ticketID, alertType, metricType, tag)
 
 	var cacheEntry SLAAlertCache
-	query := `SELECT id, user_id, ticket_id, alert_type, metric_type, CAST(breach_at AS TEXT), CAST(created_at AS TEXT), label FROM sla_alert_cache WHERE user_id = ? AND ticket_id = ? AND alert_type = ? AND metric_type = ?`
+	query := `SELECT id, user_id, ticket_id, alert_type, metric_type, tag, CAST(breach_at AS TEXT), CAST(created_at AS TEXT), label
+		FROM sla_alert_cache WHERE user_id = ? AND ticket_id = ? AND alert_type = ? AND metric_type = ? AND tag IN (?, '')
+		ORDER BY tag DESC LIMIT 1`
 	var breachAt, createdAt sql.NullString
-	err := db.QueryRowContext(ctx, query, userID, ticketID, alertType, metricType).Scan(&cacheEntry.ID, &cacheEntry.UserID, &cacheEntry.TicketID, &cacheEntry.AlertType, &cacheEntry.MetricType, &breachAt, &createdAt, &cacheEntry.Label)
+	err := db.QueryRowContext(ctx, query, userID, ticketID, alertType, metricType, tag).Scan(&cacheEntry.ID, &cacheEntry.UserID, &cacheEntry.TicketID, &cacheEntry.AlertType, &cacheEntry.MetricType, &cacheEntry.Tag, &breachAt, &createdAt, &cacheEntry.Label)
 	if err != nil {
 		logging.Debug(logging.AreaCache, "GetSLAAlertCache: no entry found (err=%v)", err)
 		return nil, err
@@ -179,13 +189,15 @@ func CreateAlertLog(ctx context.Context, db db.Database, logEntry AlertLog) erro
 	return nil
 }
 
-// HasAlertLogSince reports whether userID was already sent alertType for the
-// ticket at or after since (a zero since means at any time).
-func HasAlertLogSince(ctx context.Context, db db.Database, userID, ticketID int64, alertType string, since time.Time) (bool, error) {
+// HasAlertLogSince reports whether the rule (userID's rule on tag) already sent
+// alertType for the ticket at or after since (a zero since means at any time).
+// The tag keeps a person's separate rules separate: a ticket tagged both "vip"
+// and "enterprise" alerts through both of their rules.
+func HasAlertLogSince(ctx context.Context, db db.Database, userID, ticketID int64, tag, alertType string, since time.Time) (bool, error) {
 	var n int
 	err := db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM alert_logs WHERE user_id = ? AND ticket_id = ? AND alert_type = ? AND timestamp >= ?`,
-		userID, ticketID, alertType, sinceDBTime(since)).Scan(&n)
+		`SELECT COUNT(*) FROM alert_logs WHERE user_id = ? AND ticket_id = ? AND tag = ? AND alert_type = ? AND timestamp >= ?`,
+		userID, ticketID, tag, alertType, sinceDBTime(since)).Scan(&n)
 	return n > 0, err
 }
 

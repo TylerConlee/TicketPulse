@@ -25,7 +25,7 @@ Within one condition, any listed value matches (for example, priority *high* or 
 
 SLA thresholds are set by an admin; see [SLA alerts and board](sla.md).
 
-TicketPulse polls Zendesk every 5 minutes. Each poll looks back to the start of the previous poll, plus 5 minutes because Zendesk search can take a few minutes to index a change, so nothing created or updated between polls is missed. Each alert is sent once per person: a ticket seen again in that overlap is not re-alerted. An SLA alert repeats only when the SLA reaches a new threshold or a new countdown starts, for example a new next-reply SLA after the customer writes back.
+TicketPulse polls Zendesk every 5 minutes. Each poll looks back to the start of the previous poll, plus 5 minutes because Zendesk search can take a few minutes to index a change, so nothing created or updated between polls is missed. Each alert is sent once per rule: a ticket seen again in that overlap is not re-alerted, and a ticket that matches two of your rules (for example `vip` and `enterprise`, posting to different channels) alerts through both. If Slack rejects an alert, it is retried on the following polls for up to an hour. An SLA alert repeats only when the SLA reaches a new threshold or a new countdown starts, for example a new next-reply SLA after the customer writes back.
 
 ## Preview before saving
 

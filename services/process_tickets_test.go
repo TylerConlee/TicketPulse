@@ -149,8 +149,32 @@ func TestCacheSLAAlert(t *testing.T) {
 
 	cacheSLAAlert(ctx, database, &alert, &ticket, AlertTypeSLAReply, MetricTypeReply, breachAt, "Less than 3 hours remaining")
 
-	cached, err := models.GetSLAAlertCache(ctx, database, user.ID, 300, AlertTypeSLAReply, MetricTypeReply)
+	cached, err := models.GetSLAAlertCacheForTag(ctx, database, user.ID, 300, AlertTypeSLAReply, MetricTypeReply, "urgent")
 	require.NoError(t, err)
 	assert.Equal(t, "Less than 3 hours remaining", cached.Label)
 	assert.Equal(t, MetricTypeReply, cached.MetricType)
+	assert.Equal(t, "urgent", cached.Tag)
+
+	// Another rule of the same person (another tag) has its own entry.
+	_, err = models.GetSLAAlertCacheForTag(ctx, database, user.ID, 300, AlertTypeSLAReply, MetricTypeReply, "vip")
+	assert.Error(t, err)
+}
+
+// Entries written before migration 012 have no tag; every rule treats them as
+// its own, so upgrading doesn't re-send alerts already sent.
+func TestSLAAlertCache_LegacyUntaggedEntry(t *testing.T) {
+	database := testutil.SetupTestDB()
+	defer func() { _ = database.Close() }()
+	require.NoError(t, models.CreateUser(database, "legacy@example.com", "L", models.AdminRole, false))
+	user, err := models.GetUserByEmail(database, "legacy@example.com")
+	require.NoError(t, err)
+	ctx := context.Background()
+	breachAt := time.Now().Add(time.Hour).Truncate(time.Second)
+	require.NoError(t, models.CreateSLAAlertCache(ctx, database, &models.SLAAlertCache{
+		UserID: int64(user.ID), TicketID: 400, AlertType: AlertTypeSLAReply, MetricType: MetricTypeReply,
+		BreachAt: breachAt, Label: "Less than 2 hours remaining",
+	}))
+	alert := models.TagAlert{User: user, Tag: "vip"}
+	ticket := zendesk.Ticket{ID: 400}
+	assert.True(t, isDuplicateSLAAlert(ctx, database, &alert, &ticket, AlertTypeSLAReply, MetricTypeReply, "Less than 2 hours remaining", breachAt))
 }

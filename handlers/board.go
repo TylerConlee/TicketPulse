@@ -40,7 +40,7 @@ func (h *AppHandler) BoardDataHandler(w http.ResponseWriter, r *http.Request) {
 	snap := services.Board.Get()
 	me := strings.ToLower(h.getCurrentUser(r).Email)
 	for i := range snap.Tickets {
-		snap.Tickets[i].Mine = me != "" && strings.ToLower(snap.Tickets[i].AssigneeEmail) == me
+		snap.Tickets[i].Mine = me != "" && strings.EqualFold(snap.Tickets[i].AssigneeEmail, me)
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"updated_at": snap.UpdatedAt,

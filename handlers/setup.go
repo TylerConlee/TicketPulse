@@ -17,7 +17,7 @@ import (
 // SetupHandler renders and processes the multi-step setup wizard.
 func (h *AppHandler) SetupHandler(w http.ResponseWriter, r *http.Request) {
 	session, _ := store.Get(r, "session-name")
-	roleValue, _ := session.Values["role"]
+	roleValue := session.Values["role"]
 	var userRole models.Role
 	switch v := roleValue.(type) {
 	case models.Role:
@@ -98,17 +98,23 @@ func (h *AppHandler) handleSetupPost(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		if botToken != "" {
-			models.SetConfiguration(h.DB, "slack_bot_token", botToken)
-		}
-		if appToken != "" {
-			models.SetConfiguration(h.DB, "slack_app_token", appToken)
+		for key, value := range map[string]string{"slack_bot_token": botToken, "slack_app_token": appToken} {
+			if value == "" {
+				continue
+			}
+			if err := models.SetConfiguration(h.DB, key, value); err != nil {
+				http.Error(w, "Unable to save Slack settings", http.StatusInternalServerError)
+				return
+			}
 		}
 
 		http.Redirect(w, r, "/setup?step=review", http.StatusSeeOther)
 
 	case "complete":
-		models.SetConfiguration(h.DB, "setup_complete", "true")
+		if err := models.SetConfiguration(h.DB, "setup_complete", "true"); err != nil {
+			http.Error(w, "Unable to complete setup", http.StatusInternalServerError)
+			return
+		}
 
 		if h.ConfigCache != nil {
 			h.ConfigCache.InvalidateAll()
@@ -165,5 +171,5 @@ func (h *AppHandler) TestSlackHandler(w http.ResponseWriter, r *http.Request) {
 func writeJSON(w http.ResponseWriter, status int, data interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(data)
+	_ = json.NewEncoder(w).Encode(data)
 }

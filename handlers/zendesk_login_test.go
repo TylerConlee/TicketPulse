@@ -29,10 +29,10 @@ func fakeZendeskLogin(t *testing.T, role, email string) *httptest.Server {
 			assert.Equal(t, "tp-client", body["client_id"])
 			assert.Equal(t, "s3cret", body["client_secret"])
 			assert.True(t, strings.HasSuffix(body["redirect_uri"], "/auth/zendesk/callback"))
-			io.WriteString(w, `{"access_token":"user-token","token_type":"bearer"}`)
+			_, _ = io.WriteString(w, `{"access_token":"user-token","token_type":"bearer"}`)
 		case "/api/v2/users/me.json":
 			assert.Equal(t, "Bearer user-token", r.Header.Get("Authorization"))
-			io.WriteString(w, `{"user":{"id":11,"name":"Pat Agent","email":"`+email+`","role":"`+role+`","active":true}}`)
+			_, _ = io.WriteString(w, `{"user":{"id":11,"name":"Pat Agent","email":"`+email+`","role":"`+role+`","active":true}}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -47,7 +47,7 @@ func setupZendeskLoginHandler(t *testing.T) *AppHandler {
 	models.InitEncryption([]byte("0123456789abcdef0123456789abcdef"))
 	InitAuth([]byte("0123456789abcdef0123456789abcdef"), []byte("csrf-key-0123456789abcdef012345"), "http://localhost:8080")
 	database := testutil.SetupTestDB()
-	t.Cleanup(func() { database.Close() })
+	t.Cleanup(func() { _ = database.Close() })
 	require.NoError(t, models.SetConfiguration(database, services.CfgZendeskSubdomain, "acme"))
 	require.NoError(t, models.SetConfiguration(database, services.CfgZendeskOAuthClientID, "tp-client"))
 	require.NoError(t, models.SetConfiguration(database, services.CfgZendeskOAuthClientSecret, "s3cret"))
@@ -130,7 +130,7 @@ func TestZendeskLogin_UnavailableWithoutClient(t *testing.T) {
 	models.InitEncryption([]byte("0123456789abcdef0123456789abcdef"))
 	InitAuth([]byte("0123456789abcdef0123456789abcdef"), []byte("csrf-key-0123456789abcdef012345"), "http://localhost:8080")
 	database := testutil.SetupTestDB()
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 	h := NewAppHandler(database, nil, nil)
 	assert.False(t, h.ZendeskLoginEnabled())
 

@@ -7,12 +7,12 @@ import (
 
 func TestSlaConditionMatches(t *testing.T) {
 	tests := []struct {
-		name           string
-		metric         SLAPolicyMetric
-		expectedLabel  string
-		expectedColor  string
-		expectedType   string
-		shouldMatch    bool
+		name          string
+		metric        SLAPolicyMetric
+		expectedLabel string
+		expectedColor string
+		expectedType  string
+		shouldMatch   bool
 	}{
 		{
 			name: "Reply time - 2.5 hours remaining",

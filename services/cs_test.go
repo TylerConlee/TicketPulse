@@ -132,9 +132,9 @@ func (f *fakeCSZendesk) handler(t *testing.T) http.HandlerFunc {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/oauth/tokens":
-			io.WriteString(w, `{"access_token":"cs-token","expires_in":1800}`)
+			_, _ = io.WriteString(w, `{"access_token":"cs-token","expires_in":1800}`)
 		case "/api/v2/organizations.json":
-			json.NewEncoder(w).Encode(map[string]interface{}{
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"organizations": []map[string]interface{}{
 					{"id": 1, "name": "Acme", "tags": []string{"enterprise"}, "organization_fields": map[string]interface{}{
 						"renewal": time.Now().AddDate(0, 0, 30).Format("2006-01-02"), "arr": "250000", "tier": "Enterprise", "csm": "owner@example.com"}},
@@ -152,7 +152,7 @@ func (f *fakeCSZendesk) handler(t *testing.T) http.HandlerFunc {
 			f.served++
 			n := f.served
 			f.mu.Unlock()
-			json.NewEncoder(w).Encode(map[string]interface{}{"tickets": page, "after_cursor": fmt.Sprintf("c%d", n), "end_of_stream": true})
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"tickets": page, "after_cursor": fmt.Sprintf("c%d", n), "end_of_stream": true})
 		default:
 			t.Errorf("unexpected request %s", r.URL.Path)
 			http.NotFound(w, r)
@@ -171,7 +171,7 @@ func ticket(id, org int64, status, priority, csat string, created time.Time, tag
 func setupCS(t *testing.T) (db.Database, *ConfigCache) {
 	models.InitEncryption([]byte("0123456789abcdef0123456789abcdef"))
 	database := db.InitDB(":memory:")
-	t.Cleanup(func() { database.Close() })
+	t.Cleanup(func() { _ = database.Close() })
 	cc := NewConfigCache(database, time.Minute)
 	for k, v := range map[string]string{
 		CfgZendeskSubdomain: "acme", CfgZendeskOAuthClientID: "id", CfgZendeskOAuthClientSecret: "secret",

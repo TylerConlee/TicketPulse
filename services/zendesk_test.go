@@ -412,11 +412,11 @@ func TestAssignTicket_Success(t *testing.T) {
 		var body struct {
 			Ticket zendesk.Ticket `json:"ticket"`
 		}
-		json.NewDecoder(r.Body).Decode(&body)
+		_ = json.NewDecoder(r.Body).Decode(&body)
 		assert.Equal(t, int64(42), body.Ticket.AssigneeID)
 
 		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(map[string]interface{}{
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
 			"ticket": map[string]interface{}{
 				"id":          100,
 				"assignee_id": 42,
@@ -452,13 +452,13 @@ func TestAddInternalNote_Success(t *testing.T) {
 				Comment zendesk.TicketComment `json:"comment"`
 			} `json:"ticket"`
 		}
-		json.NewDecoder(r.Body).Decode(&body)
+		_ = json.NewDecoder(r.Body).Decode(&body)
 		assert.Equal(t, "Test note body", body.Ticket.Comment.Body)
 		assert.NotNil(t, body.Ticket.Comment.Public)
 		assert.False(t, *body.Ticket.Comment.Public)
 
 		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(map[string]interface{}{})
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{})
 	}))
 	defer server.Close()
 
@@ -484,7 +484,7 @@ func TestAddInternalNote_ServerError(t *testing.T) {
 // that use the library client (AssignTicket, AddInternalNote, etc.).
 func createTestZendeskClientWithLibrary(server *httptest.Server) *ZendeskClient {
 	zdClient, _ := zendesk.NewClient(server.Client())
-	zdClient.SetEndpointURL(server.URL)
+	_ = zdClient.SetEndpointURL(server.URL)
 	zdClient.SetCredential(zendesk.NewAPITokenCredential("test@example.com", "test-token"))
 
 	return &ZendeskClient{

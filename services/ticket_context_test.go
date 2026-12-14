@@ -117,7 +117,7 @@ func TestCollectUniqueRequesterIDs(t *testing.T) {
 		{ID: 2, RequesterID: 200},
 		{ID: 3, RequesterID: 100}, // Duplicate
 		{ID: 4, RequesterID: 300},
-		{ID: 5, RequesterID: 0},   // Zero - should be excluded
+		{ID: 5, RequesterID: 0}, // Zero - should be excluded
 	}
 
 	result := CollectUniqueRequesterIDs(tickets)

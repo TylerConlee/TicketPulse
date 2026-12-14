@@ -218,7 +218,7 @@ func (h *AppHandler) AlertsTagsJSONHandler(w http.ResponseWriter, r *http.Reques
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(tags)
+	_ = json.NewEncoder(w).Encode(tags)
 }
 
 // AlertsHistoryHandler renders the alert history page with stats and paginated log.

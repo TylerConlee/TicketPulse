@@ -20,7 +20,7 @@ func setupConfigTestDB(t *testing.T) *db.SQLDatabase {
 
 func TestSetConfiguration(t *testing.T) {
 	database := setupConfigTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := SetConfiguration(database, "zendesk_subdomain", "mycompany")
 	assert.NoError(t, err)
@@ -32,7 +32,7 @@ func TestSetConfiguration(t *testing.T) {
 
 func TestSetConfiguration_Update(t *testing.T) {
 	database := setupConfigTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	// Set initial value
 	err := SetConfiguration(database, "zendesk_subdomain", "oldcompany")
@@ -49,7 +49,7 @@ func TestSetConfiguration_Update(t *testing.T) {
 
 func TestGetConfiguration(t *testing.T) {
 	database := setupConfigTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := SetConfiguration(database, "slack_bot_token", "xoxb-test-token")
 	require.NoError(t, err)
@@ -61,7 +61,7 @@ func TestGetConfiguration(t *testing.T) {
 
 func TestGetConfiguration_NotFound(t *testing.T) {
 	database := setupConfigTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	value, err := GetConfiguration(database, "nonexistent_key")
 	assert.NoError(t, err)
@@ -70,7 +70,7 @@ func TestGetConfiguration_NotFound(t *testing.T) {
 
 func TestGetAllConfigurations(t *testing.T) {
 	database := setupConfigTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	// Set multiple configurations
 	err := SetConfiguration(database, "zendesk_subdomain", "mycompany")
@@ -90,7 +90,7 @@ func TestGetAllConfigurations(t *testing.T) {
 
 func TestGetAllConfigurations_Empty(t *testing.T) {
 	database := setupConfigTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	configs, err := GetAllConfigurations(database)
 	assert.NoError(t, err)
@@ -99,7 +99,7 @@ func TestGetAllConfigurations_Empty(t *testing.T) {
 
 func TestSetConfiguration_EmptyValue(t *testing.T) {
 	database := setupConfigTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := SetConfiguration(database, "optional_field", "")
 	assert.NoError(t, err)
@@ -111,7 +111,7 @@ func TestSetConfiguration_EmptyValue(t *testing.T) {
 
 func TestSetConfiguration_SpecialCharacters(t *testing.T) {
 	database := setupConfigTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	// Test with special characters in value
 	err := SetConfiguration(database, "webhook_url", "https://hooks.slack.com/services/T00/B00/XXXX")
@@ -124,7 +124,7 @@ func TestSetConfiguration_SpecialCharacters(t *testing.T) {
 
 func TestSetDatabase(t *testing.T) {
 	database := setupConfigTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	oldDB := Database
 	defer func() { Database = oldDB }()
@@ -143,7 +143,7 @@ func TestSetDatabase_Nil(t *testing.T) {
 
 func TestSetConfiguration_LongValue(t *testing.T) {
 	database := setupConfigTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	// Test with a long value (like an API key or token)
 	longValue := "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"

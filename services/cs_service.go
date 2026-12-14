@@ -316,12 +316,12 @@ func resolveOwner(r models.CSAccountRow, users []models.User) *models.User {
 		return nil
 	}
 	for i := range users {
-		if strings.ToLower(users[i].Email) == ref {
+		if strings.EqualFold(users[i].Email, ref) {
 			return &users[i]
 		}
 	}
 	for i := range users {
-		if strings.ToLower(users[i].Name) == ref {
+		if strings.EqualFold(users[i].Name, ref) {
 			return &users[i]
 		}
 	}

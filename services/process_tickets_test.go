@@ -59,7 +59,7 @@ func TestMetricTypeToAlertType(t *testing.T) {
 
 func TestIsDuplicateSLAAlert(t *testing.T) {
 	database := testutil.SetupTestDB()
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := models.CreateUser(database, "test@example.com", "Test User", models.AdminRole, false)
 	require.NoError(t, err)
@@ -120,7 +120,7 @@ func TestLogAlert_EmptyFields(t *testing.T) {
 
 func TestCacheSLAAlert(t *testing.T) {
 	database := testutil.SetupTestDB()
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := models.CreateUser(database, "test@example.com", "Test User", models.AdminRole, false)
 	require.NoError(t, err)
@@ -140,4 +140,3 @@ func TestCacheSLAAlert(t *testing.T) {
 	assert.Equal(t, "Less than 3 hours remaining", cached.Label)
 	assert.Equal(t, MetricTypeReply, cached.MetricType)
 }
-

@@ -29,7 +29,7 @@ func createIntegrationTestUser(t *testing.T, database *db.SQLDatabase, email str
 // TestSLAAlertCacheDeduplication tests the SLA alert deduplication workflow
 func TestSLAAlertCacheDeduplication(t *testing.T) {
 	database := setupIntegrationTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	user := createIntegrationTestUser(t, database, "test@example.com")
 	ctx := context.Background()
@@ -61,7 +61,7 @@ func TestSLAAlertCacheDeduplication(t *testing.T) {
 // TestSLAAlertCacheLabelChange tests that alerts are sent when SLA label changes
 func TestSLAAlertCacheLabelChange(t *testing.T) {
 	database := setupIntegrationTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	user := createIntegrationTestUser(t, database, "test@example.com")
 	ctx := context.Background()
@@ -114,7 +114,7 @@ func TestSLAAlertCacheLabelChange(t *testing.T) {
 // TestSLAAlertSeparateMetricTypes tests that reply and resolution SLAs are tracked separately
 func TestSLAAlertSeparateMetricTypes(t *testing.T) {
 	database := setupIntegrationTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	user := createIntegrationTestUser(t, database, "test@example.com")
 	ctx := context.Background()
@@ -248,7 +248,7 @@ func TestSlaConditionMatchesIntegration(t *testing.T) {
 // TestAlertLogCreation tests the alert logging functionality
 func TestAlertLogCreation(t *testing.T) {
 	database := setupIntegrationTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	user := createIntegrationTestUser(t, database, "test@example.com")
 	ctx := context.Background()
@@ -269,7 +269,7 @@ func TestAlertLogCreation(t *testing.T) {
 // TestTagAlertWithUserAssociation tests tag alerts are properly associated with users
 func TestTagAlertWithUserAssociation(t *testing.T) {
 	database := setupIntegrationTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	user1 := createIntegrationTestUser(t, database, "user1@example.com")
 	user2 := createIntegrationTestUser(t, database, "user2@example.com")

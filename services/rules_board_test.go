@@ -66,15 +66,15 @@ func TestMatchAlertsForTicketWithConditionsAndAnyTag(t *testing.T) {
 func TestBuildBoard(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case r.URL.Path == "/oauth/tokens":
-			io.WriteString(w, `{"access_token":"t","expires_in":1800}`)
-		case r.URL.Path == "/api/v2/users/show_many.json":
+		switch r.URL.Path {
+		case "/oauth/tokens":
+			_, _ = io.WriteString(w, `{"access_token":"t","expires_in":1800}`)
+		case "/api/v2/users/show_many.json":
 			assert.Equal(t, "9", r.URL.Query().Get("ids"))
-			io.WriteString(w, `{"users":[{"id":9,"name":"Pat","email":"pat@example.com"}]}`)
-		case r.URL.Path == "/api/v2/organizations/show_many.json":
+			_, _ = io.WriteString(w, `{"users":[{"id":9,"name":"Pat","email":"pat@example.com"}]}`)
+		case "/api/v2/organizations/show_many.json":
 			assert.True(t, strings.Contains(r.URL.Query().Get("ids"), "77"))
-			io.WriteString(w, `{"organizations":[{"id":77,"name":"Acme"}]}`)
+			_, _ = io.WriteString(w, `{"organizations":[{"id":77,"name":"Acme"}]}`)
 		default:
 			t.Errorf("unexpected %s", r.URL.Path)
 		}

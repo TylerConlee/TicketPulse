@@ -346,7 +346,7 @@ func (app *App) healthHandler(w http.ResponseWriter, r *http.Request) {
 		status["status"] = "unhealthy"
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(status)
+	_ = json.NewEncoder(w).Encode(status)
 }
 
 func (app *App) readyHandler(w http.ResponseWriter, r *http.Request) {
@@ -366,7 +366,7 @@ func (app *App) readyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(status)
+	_ = json.NewEncoder(w).Encode(status)
 }
 
 func serveUnauthorizedPage(w http.ResponseWriter, r *http.Request) {

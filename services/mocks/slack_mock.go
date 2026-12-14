@@ -27,7 +27,8 @@ func (m *MockSlackService) GetConversations() ([]interface{}, error) {
 	if conversations == nil {
 		return nil, args.Error(1)
 	}
-	return conversations.([]interface{}), args.Error(1)
+	typed, _ := conversations.([]interface{})
+	return typed, args.Error(1)
 }
 
 // SendAlert mocks the SendAlert method.

@@ -106,10 +106,7 @@ func csSettingsFromForm(r *http.Request, cur services.CustomerSuccessSettings) s
 			cfg.DigestTZ = tz
 		}
 	}
-	cfg.EscalationTags = nil
-	for _, t := range strings.FieldsFunc(r.FormValue("escalation_tags"), func(c rune) bool { return c == ',' || c == ' ' }) {
-		cfg.EscalationTags = append(cfg.EscalationTags, t)
-	}
+	cfg.EscalationTags = strings.FieldsFunc(r.FormValue("escalation_tags"), func(c rune) bool { return c == ',' || c == ' ' })
 	w := cur.Weights
 	cfg.Weights = services.HealthWeights{
 		UrgentOpen: num("w_urgent_open", w.UrgentOpen), UrgentOpenCap: num("w_urgent_open_cap", w.UrgentOpenCap),

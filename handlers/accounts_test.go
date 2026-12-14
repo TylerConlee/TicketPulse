@@ -22,7 +22,7 @@ func postForm(path string, vars map[string]string, form url.Values) *http.Reques
 
 func TestAccountWatchHandler_CheckboxWithHiddenDefault(t *testing.T) {
 	database := testutil.SetupTestDB()
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 	h := NewAppHandler(database, nil, nil)
 	ctx := context.Background()
 	require.NoError(t, models.UpsertCSOrgs(ctx, database, []models.CSOrg{{OrgID: 7, Name: "Acme"}}))
@@ -45,7 +45,7 @@ func TestAccountWatchHandler_CheckboxWithHiddenDefault(t *testing.T) {
 
 func TestAlertPreview_RejectsUnsafeRules(t *testing.T) {
 	database := testutil.SetupTestDB()
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 	h := NewAppHandler(database, nil, nil)
 
 	for name, form := range map[string]url.Values{

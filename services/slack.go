@@ -413,11 +413,12 @@ func (s *SlackService) SendSlackMessageWithClient(channelID, alertType, slaLabel
 
 	// Add text for priority and SLA expiration
 	var contextText string
-	if isSLAAlert && strings.Contains(slaLabel, "BREACHED") {
+	switch {
+	case isSLAAlert && strings.Contains(slaLabel, "BREACHED"):
 		contextText = fmt.Sprintf("*Ticket Priority:* %s | *SLA Breached at:* %s", ticket.Priority, slaExpiration)
-	} else if isSLAAlert {
+	case isSLAAlert:
 		contextText = fmt.Sprintf("*Ticket Priority:* %s | *SLA Expires at:* %s", ticket.Priority, slaExpiration)
-	} else {
+	default:
 		contextText = fmt.Sprintf("*Ticket Priority:* %s", ticket.Priority)
 	}
 	contextElements = append(contextElements, slack.NewTextBlockObject("mrkdwn", contextText, false, false))

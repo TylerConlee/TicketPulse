@@ -21,7 +21,7 @@ func setupSchedulerTestDB(t *testing.T) *db.SQLDatabase {
 
 func TestNewDashboardService(t *testing.T) {
 	database := setupSchedulerTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	service := NewDashboardService(database)
 	assert.NotNil(t, service)
@@ -30,7 +30,7 @@ func TestNewDashboardService(t *testing.T) {
 
 func TestGetAlertStatsForUser_NoData(t *testing.T) {
 	database := setupSchedulerTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	service := NewDashboardService(database)
 	stats, err := service.GetAlertStatsForUser(1)
@@ -40,16 +40,16 @@ func TestGetAlertStatsForUser_NoData(t *testing.T) {
 
 func TestGetAlertStatsForUser_WithData(t *testing.T) {
 	database := setupSchedulerTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
-	models.CreateUser(database, "test@example.com", "Test", models.AdminRole, false)
+	require.NoError(t, models.CreateUser(database, "test@example.com", "Test", models.AdminRole, false))
 	user, _ := models.GetUserByEmail(database, "test@example.com")
 
 	ctx := context.Background()
 	ts := time.Now().Format("2006-01-02 15:04:05")
-	models.CreateAlertLog(ctx, database, models.AlertLog{UserID: int64(user.ID), TicketID: 100, Tag: "urgent", AlertType: "new_ticket", Timestamp: ts})
-	models.CreateAlertLog(ctx, database, models.AlertLog{UserID: int64(user.ID), TicketID: 101, Tag: "urgent", AlertType: "new_ticket", Timestamp: ts})
-	models.CreateAlertLog(ctx, database, models.AlertLog{UserID: int64(user.ID), TicketID: 102, Tag: "billing", AlertType: "sla_reply", Timestamp: ts})
+	require.NoError(t, models.CreateAlertLog(ctx, database, models.AlertLog{UserID: int64(user.ID), TicketID: 100, Tag: "urgent", AlertType: "new_ticket", Timestamp: ts}))
+	require.NoError(t, models.CreateAlertLog(ctx, database, models.AlertLog{UserID: int64(user.ID), TicketID: 101, Tag: "urgent", AlertType: "new_ticket", Timestamp: ts}))
+	require.NoError(t, models.CreateAlertLog(ctx, database, models.AlertLog{UserID: int64(user.ID), TicketID: 102, Tag: "billing", AlertType: "sla_reply", Timestamp: ts}))
 
 	service := NewDashboardService(database)
 	stats, err := service.GetAlertStatsForUser(user.ID)
@@ -61,7 +61,7 @@ func TestGetAlertStatsForUser_WithData(t *testing.T) {
 
 func TestNewSchedulerService(t *testing.T) {
 	database := setupSchedulerTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	service := NewSchedulerService(database, nil, nil)
 
@@ -72,7 +72,7 @@ func TestNewSchedulerService(t *testing.T) {
 
 func TestNewSchedulerService_WithSlackService(t *testing.T) {
 	database := setupSchedulerTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	// Note: We can't easily create a real SlackService without network access,
 	// so we just test that the constructor works with nil for now

@@ -349,7 +349,7 @@ func (a *ClientCredentialsAuth) requestToken(ctx context.Context) (*OAuthToken, 
 	if err != nil {
 		return nil, fmt.Errorf("zendesk OAuth token request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 
 	var parsed struct {
@@ -409,7 +409,7 @@ func (t *zendeskAuthTransport) RoundTrip(req *http.Request) (*http.Response, err
 
 	// Only a 401 whose body says invalid_token is fixed by a new token.
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if !bytes.Contains(raw, []byte("invalid_token")) || (req.Body != nil && req.GetBody == nil) {
 		resp.Body = io.NopCloser(bytes.NewReader(raw))
 		return resp, nil
@@ -460,7 +460,7 @@ func VerifyZendeskConnection(ctx context.Context, s ZendeskSettings, base *http.
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return nil, fmt.Errorf("zendesk returned %s: %s", resp.Status, strings.TrimSpace(string(raw)))

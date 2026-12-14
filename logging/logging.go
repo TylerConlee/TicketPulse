@@ -32,7 +32,6 @@ var allAreas = []Area{
 var (
 	enabledAreas map[Area]bool
 	mu           sync.RWMutex
-	initialized  bool
 )
 
 func init() {
@@ -45,7 +44,6 @@ func init() {
 func LoadFromEnv() {
 	mu.Lock()
 	enabledAreas = make(map[Area]bool)
-	initialized = false
 	mu.Unlock()
 	loadFromEnv()
 }
@@ -53,7 +51,6 @@ func LoadFromEnv() {
 func loadFromEnv() {
 	raw := os.Getenv("DEBUG_AREAS")
 	if raw == "" {
-		initialized = true
 		return
 	}
 
@@ -62,7 +59,6 @@ func loadFromEnv() {
 		for _, a := range allAreas {
 			enabledAreas[a] = true
 		}
-		initialized = true
 		slog.Info("All debug areas enabled", "areas", allAreas)
 		return
 	}
@@ -84,7 +80,6 @@ func loadFromEnv() {
 		}
 		slog.Info("Debug areas enabled", "areas", enabled)
 	}
-	initialized = true
 }
 
 func isValidArea(a Area) bool {
@@ -195,5 +190,5 @@ func logWriter() (io.Writer, func()) {
 		return os.Stdout, func() {}
 	}
 
-	return io.MultiWriter(os.Stdout, f), func() { f.Close() }
+	return io.MultiWriter(os.Stdout, f), func() { _ = f.Close() }
 }

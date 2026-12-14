@@ -13,7 +13,7 @@ import (
 
 func TestClearAndReplaceCachedTags_Empty(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := ClearAndReplaceCachedTags(database, []string{})
 	assert.NoError(t, err)
@@ -25,7 +25,7 @@ func TestClearAndReplaceCachedTags_Empty(t *testing.T) {
 
 func TestClearAndReplaceCachedTags_SingleTag(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := ClearAndReplaceCachedTags(database, []string{"billing"})
 	assert.NoError(t, err)
@@ -37,7 +37,7 @@ func TestClearAndReplaceCachedTags_SingleTag(t *testing.T) {
 
 func TestClearAndReplaceCachedTags_MultipleTags(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := ClearAndReplaceCachedTags(database, []string{"urgent", "billing", "support"})
 	assert.NoError(t, err)
@@ -50,7 +50,7 @@ func TestClearAndReplaceCachedTags_MultipleTags(t *testing.T) {
 
 func TestClearAndReplaceCachedTags_ReplacesExisting(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := ClearAndReplaceCachedTags(database, []string{"old_tag1", "old_tag2"})
 	require.NoError(t, err)
@@ -70,7 +70,7 @@ func TestClearAndReplaceCachedTags_ReplacesExisting(t *testing.T) {
 
 func TestClearAndReplaceCachedTags_ClearsWhenEmptyAfterData(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := ClearAndReplaceCachedTags(database, []string{"tag1", "tag2"})
 	require.NoError(t, err)
@@ -85,7 +85,7 @@ func TestClearAndReplaceCachedTags_ClearsWhenEmptyAfterData(t *testing.T) {
 
 func TestGetCachedTags_Empty(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	tags, err := GetCachedTags(database)
 	assert.NoError(t, err)
@@ -94,7 +94,7 @@ func TestGetCachedTags_Empty(t *testing.T) {
 
 func TestGetCachedTags_OrderedAlphabetically(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := ClearAndReplaceCachedTags(database, []string{"zebra", "alpha", "mike", "bravo"})
 	require.NoError(t, err)
@@ -108,7 +108,7 @@ func TestGetCachedTags_OrderedAlphabetically(t *testing.T) {
 
 func TestUpdateTagAlert(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -136,7 +136,7 @@ func TestUpdateTagAlert(t *testing.T) {
 
 func TestUpdateTagAlert_NonExistent(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := UpdateTagAlert(database, 99999, "tag", "chan", "name", "type")
 	assert.NoError(t, err)
@@ -146,7 +146,7 @@ func TestUpdateTagAlert_NonExistent(t *testing.T) {
 
 func TestDeleteTagAlertsByIDs_DeleteMultiple(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -175,7 +175,7 @@ func TestDeleteTagAlertsByIDs_DeleteMultiple(t *testing.T) {
 
 func TestDeleteTagAlertsByIDs_ScopedToUser(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "user1@example.com", "User 1", AdminRole, false)
 	require.NoError(t, err)
@@ -208,7 +208,7 @@ func TestDeleteTagAlertsByIDs_ScopedToUser(t *testing.T) {
 
 func TestDeleteTagAlertsByIDs_EmptyList(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := DeleteTagAlertsByIDs(database, 1, []int{})
 	assert.NoError(t, err)
@@ -218,7 +218,7 @@ func TestDeleteTagAlertsByIDs_EmptyList(t *testing.T) {
 
 func TestGetTagAlertCountByUser_Zero(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -232,7 +232,7 @@ func TestGetTagAlertCountByUser_Zero(t *testing.T) {
 
 func TestGetTagAlertCountByUser_WithAlerts(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -251,7 +251,7 @@ func TestGetTagAlertCountByUser_WithAlerts(t *testing.T) {
 
 func TestGetTagAlertCountByUser_IsolatedPerUser(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "user1@example.com", "User 1", AdminRole, false)
 	require.NoError(t, err)
@@ -281,17 +281,9 @@ func TestGetTagAlertCountByUser_IsolatedPerUser(t *testing.T) {
 
 // --- Alert History Tests ---
 
-func createTestUserWithAlertLogs(t *testing.T, database interface {
-	Query(query string, args ...interface{}) (interface{ Close() error; Next() bool; Scan(dest ...interface{}) error }, error)
-	QueryRow(query string, args ...interface{}) interface{ Scan(dest ...interface{}) error }
-	Exec(query string, args ...interface{}) (interface{ RowsAffected() (int64, error) }, error)
-}) {
-	// Helper is not used; see actual tests below
-}
-
 func TestGetAlertHistoryStats_Empty(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -308,7 +300,7 @@ func TestGetAlertHistoryStats_Empty(t *testing.T) {
 
 func TestGetAlertHistoryStats_WithData(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -317,7 +309,7 @@ func TestGetAlertHistoryStats_WithData(t *testing.T) {
 
 	ctx := context.Background()
 	today := time.Now().Format("2006-01-02") + " 10:00:00"
-	yesterday := time.Now().Add(-24 * time.Hour).Format("2006-01-02") + " 10:00:00"
+	yesterday := time.Now().Add(-24*time.Hour).Format("2006-01-02") + " 10:00:00"
 
 	err = CreateAlertLog(ctx, database, AlertLog{UserID: int64(user.ID), TicketID: 100, Tag: "urgent", AlertType: "new_ticket", Timestamp: today})
 	require.NoError(t, err)
@@ -340,7 +332,7 @@ func TestGetAlertHistoryStats_WithData(t *testing.T) {
 
 func TestGetAlertHistoryStats_IsolatedPerUser(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "user1@example.com", "User 1", AdminRole, false)
 	require.NoError(t, err)
@@ -371,7 +363,7 @@ func TestGetAlertHistoryStats_IsolatedPerUser(t *testing.T) {
 
 func TestGetAlertHistoryPaginated_Empty(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -386,7 +378,7 @@ func TestGetAlertHistoryPaginated_Empty(t *testing.T) {
 
 func TestGetAlertHistoryPaginated_WithData(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -414,7 +406,7 @@ func TestGetAlertHistoryPaginated_WithData(t *testing.T) {
 
 func TestGetAlertHistoryPaginated_Pagination(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -460,7 +452,7 @@ func TestGetAlertHistoryPaginated_Pagination(t *testing.T) {
 
 func TestGetMostRecentAlertLogByTicketID_Found(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -485,7 +477,7 @@ func TestGetMostRecentAlertLogByTicketID_Found(t *testing.T) {
 
 func TestGetMostRecentAlertLogByTicketID_NotFound(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	alertLog, err := GetMostRecentAlertLogByTicketID(database, 99999)
 	assert.Error(t, err)
@@ -494,7 +486,7 @@ func TestGetMostRecentAlertLogByTicketID_NotFound(t *testing.T) {
 
 func TestGetMostRecentAlertLogByTicketID_SingleEntry(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -514,7 +506,7 @@ func TestGetMostRecentAlertLogByTicketID_SingleEntry(t *testing.T) {
 
 func TestGetMostRecentAlertLogByTicketID_DifferentTickets(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -538,7 +530,7 @@ func TestGetMostRecentAlertLogByTicketID_DifferentTickets(t *testing.T) {
 
 func TestCreateAlertLog_Success(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -569,7 +561,7 @@ func TestCreateAlertLog_Success(t *testing.T) {
 
 func TestSLAAlertCache_CreateAndGet(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -597,7 +589,7 @@ func TestSLAAlertCache_CreateAndGet(t *testing.T) {
 
 func TestSLAAlertCache_GetNotFound(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	ctx := context.Background()
 	cached, err := GetSLAAlertCache(ctx, database, 1, 999, "sla_reply", "reply_time")
@@ -607,7 +599,7 @@ func TestSLAAlertCache_GetNotFound(t *testing.T) {
 
 func TestSLAAlertCache_ClearByID(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -640,7 +632,7 @@ func TestSLAAlertCache_ClearByID(t *testing.T) {
 
 func TestSLAAlertCache_ClearByTicket(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -669,7 +661,7 @@ func TestSLAAlertCache_ClearByTicket(t *testing.T) {
 
 func TestDailySummaryLog_CreateAndGet(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -690,7 +682,7 @@ func TestDailySummaryLog_CreateAndGet(t *testing.T) {
 
 func TestDailySummaryLog_GetNotFound(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	ctx := context.Background()
 	logEntry, err := GetDailySummaryLog(ctx, database, 999, time.Now())
@@ -702,7 +694,7 @@ func TestDailySummaryLog_GetNotFound(t *testing.T) {
 
 func TestClearExpiredSLAAlertCache_NoEntries(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	ctx := context.Background()
 	err := ClearExpiredSLAAlertCache(ctx, database)
@@ -711,7 +703,7 @@ func TestClearExpiredSLAAlertCache_NoEntries(t *testing.T) {
 
 func TestClearExpiredSLAAlertCache_OnlyOldEntriesRemoved(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -743,7 +735,7 @@ func TestClearExpiredSLAAlertCache_OnlyOldEntriesRemoved(t *testing.T) {
 
 func TestCreateSkippedAlert_Success(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -764,7 +756,7 @@ func TestCreateSkippedAlert_Success(t *testing.T) {
 
 func TestCreateSkippedAlert_WithMetricAndLabel(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -789,7 +781,7 @@ func TestCreateSkippedAlert_WithMetricAndLabel(t *testing.T) {
 
 func TestCreateAcknowledgmentLog_Success(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -821,7 +813,7 @@ func TestCreateAcknowledgmentLog_Success(t *testing.T) {
 
 func TestCreateAcknowledgmentLog_NilAlertLogID(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	ctx := context.Background()
 	entry := AcknowledgmentLog{
@@ -838,7 +830,7 @@ func TestCreateAcknowledgmentLog_NilAlertLogID(t *testing.T) {
 
 func TestDailyAlertLogSent_CreateAndGet(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	ctx := context.Background()
 	dateStr := "2025-06-15"
@@ -857,7 +849,7 @@ func TestDailyAlertLogSent_CreateAndGet(t *testing.T) {
 
 func TestDailyAlertLogSent_DuplicateDate(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	ctx := context.Background()
 	dateStr := "2025-06-15"
@@ -873,7 +865,7 @@ func TestDailyAlertLogSent_DuplicateDate(t *testing.T) {
 
 func TestGetDailyAlertSummary_Empty(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	ctx := context.Background()
 	summary, err := GetDailyAlertSummary(ctx, database, "2025-06-15")
@@ -891,7 +883,7 @@ func TestGetDailyAlertSummary_Empty(t *testing.T) {
 
 func TestGetDailyAlertSummary_WithAlertData(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -919,7 +911,7 @@ func TestGetDailyAlertSummary_WithAlertData(t *testing.T) {
 
 func TestGetDailyAlertSummary_WithSkippedAlerts(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -956,7 +948,7 @@ func TestGetDailyAlertSummary_WithSkippedAlerts(t *testing.T) {
 
 func TestGetDailyAlertSummary_PreviousDayTrend(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -984,7 +976,7 @@ func TestGetDailyAlertSummary_PreviousDayTrend(t *testing.T) {
 
 func TestClearOldSkippedAlerts(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)
@@ -1007,7 +999,7 @@ func TestClearOldSkippedAlerts(t *testing.T) {
 
 func TestClearOldAcknowledgmentLogs(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	ctx := context.Background()
 	err := CreateAcknowledgmentLog(ctx, database, AcknowledgmentLog{
@@ -1023,7 +1015,7 @@ func TestClearOldAcknowledgmentLogs(t *testing.T) {
 
 func TestGetAlertHistoryPaginated_OrderedByTimestampDesc(t *testing.T) {
 	database := setupTestDB(t)
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
 	require.NoError(t, err)

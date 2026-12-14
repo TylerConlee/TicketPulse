@@ -196,7 +196,7 @@ func exchangeZendeskLoginCode(ctx context.Context, s services.ZendeskSettings, c
 		return nil, err
 	}
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	var tok struct {
 		AccessToken string `json:"access_token"`
 		Error       string `json:"error"`
@@ -212,7 +212,7 @@ func exchangeZendeskLoginCode(ctx context.Context, s services.ZendeskSettings, c
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("users/me returned %s", resp.Status)
 	}

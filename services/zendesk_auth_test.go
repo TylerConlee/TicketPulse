@@ -54,18 +54,18 @@ func (f *fakeZendesk) serve(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(f.t, "client_credentials", body["grant_type"])
 		if f.tokenStatus != http.StatusOK {
 			w.WriteHeader(f.tokenStatus)
-			io.WriteString(w, f.tokenBody)
+			_, _ = io.WriteString(w, f.tokenBody)
 			return
 		}
 		if body["client_id"] != "tp-client" || body["client_secret"] != "s3cret" {
 			w.WriteHeader(http.StatusUnauthorized)
-			io.WriteString(w, `{"error":"invalid_client","error_description":"Client authentication failed"}`)
+			_, _ = io.WriteString(w, `{"error":"invalid_client","error_description":"Client authentication failed"}`)
 			return
 		}
 		n := atomic.AddInt32(&f.issueCounter, 1)
 		tok := fmt.Sprintf("tok-%d", n)
 		f.validToken.Store(tok)
-		json.NewEncoder(w).Encode(map[string]interface{}{
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
 			"access_token": tok, "token_type": "bearer", "scope": body["scope"], "expires_in": f.expiresIn,
 		})
 		return
@@ -77,20 +77,20 @@ func (f *fakeZendesk) serve(w http.ResponseWriter, r *http.Request) {
 	valid, _ := f.validToken.Load().(string)
 	if auth != "Bearer "+valid || valid == "" {
 		w.WriteHeader(http.StatusUnauthorized)
-		io.WriteString(w, `{"error":"invalid_token","error_description":"The access token provided is expired, revoked, malformed or invalid"}`)
+		_, _ = io.WriteString(w, `{"error":"invalid_token","error_description":"The access token provided is expired, revoked, malformed or invalid"}`)
 		return
 	}
 	switch {
 	case r.URL.Path == "/api/v2/users/me.json":
-		io.WriteString(w, `{"user":{"id":42,"name":"TicketPulse Bot","email":"bot@example.com","role":"admin"}}`)
+		_, _ = io.WriteString(w, `{"user":{"id":42,"name":"TicketPulse Bot","email":"bot@example.com","role":"admin"}}`)
 	case strings.HasPrefix(r.URL.Path, "/api/v2/users/"):
-		io.WriteString(w, `{"user":{"id":7,"name":"Jane","role":"end-user"}}`)
+		_, _ = io.WriteString(w, `{"user":{"id":7,"name":"Jane","role":"end-user"}}`)
 	case strings.HasPrefix(r.URL.Path, "/api/v2/tickets/") && r.Method == http.MethodPut:
 		b, _ := io.ReadAll(r.Body)
 		assert.Contains(f.t, string(b), `"public":false`)
-		io.WriteString(w, `{"ticket":{"id":5}}`)
+		_, _ = io.WriteString(w, `{"ticket":{"id":5}}`)
 	default:
-		io.WriteString(w, `{}`)
+		_, _ = io.WriteString(w, `{}`)
 	}
 }
 
@@ -176,11 +176,11 @@ func TestNonInvalidToken401IsNotRetried(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/oauth/tokens" {
 			atomic.AddInt32(&tokenCalls, 1)
-			io.WriteString(w, `{"access_token":"x","expires_in":1800}`)
+			_, _ = io.WriteString(w, `{"access_token":"x","expires_in":1800}`)
 			return
 		}
 		w.WriteHeader(http.StatusUnauthorized)
-		io.WriteString(w, `{"error":"Couldn't authenticate you"}`)
+		_, _ = io.WriteString(w, `{"error":"Couldn't authenticate you"}`)
 	}))
 	defer srv.Close()
 	t.Setenv("ZENDESK_BASE_URL", srv.URL)
@@ -251,7 +251,7 @@ func TestAPITokenAuthStillWorks(t *testing.T) {
 		require.True(t, ok)
 		assert.Equal(t, "agent@example.com/token", u)
 		assert.Equal(t, "legacy", p)
-		io.WriteString(w, `{"user":{"id":9,"name":"Agent","role":"agent"}}`)
+		_, _ = io.WriteString(w, `{"user":{"id":9,"name":"Agent","role":"agent"}}`)
 	}))
 	defer srv.Close()
 	t.Setenv("ZENDESK_BASE_URL", srv.URL)

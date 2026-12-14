@@ -12,7 +12,7 @@ import (
 
 func TestDiagnosticsQueries(t *testing.T) {
 	database := db.InitDB(":memory:")
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 	ctx := context.Background()
 
 	require.NoError(t, CreateUser(database, "a@example.com", "A", AdminRole, false))

@@ -160,7 +160,7 @@ func GetAllUsers(db db.Database) ([]User, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var users []User
 	for rows.Next() {
@@ -180,7 +180,7 @@ func GetAllUsersPaginated(db db.Database, limit, offset int) ([]User, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var users []User
 	for rows.Next() {
@@ -254,7 +254,7 @@ func GetTagAlertsByUser(db db.Database, userID int) ([]TagAlert, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var alerts []TagAlert
 	for rows.Next() {
@@ -299,7 +299,7 @@ func GetAllTagAlerts(db db.Database) ([]TagAlert, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var alerts []TagAlert
 	for rows.Next() {
@@ -331,7 +331,7 @@ func GetAllTagAlertsPaginated(db db.Database, limit, offset int) ([]TagAlert, er
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var alerts []TagAlert
 	for rows.Next() {
@@ -359,7 +359,7 @@ func GetUsersWithDailySummaryEnabled(db db.Database) ([]User, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var users []User
 	for rows.Next() {

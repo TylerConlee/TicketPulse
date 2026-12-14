@@ -95,7 +95,7 @@ func TestGetRequesterByID(t *testing.T) {
 
 				w.WriteHeader(tt.statusCode)
 				if tt.serverResponse != nil {
-					json.NewEncoder(w).Encode(tt.serverResponse)
+					_ = json.NewEncoder(w).Encode(tt.serverResponse)
 				}
 			}))
 			defer server.Close()
@@ -153,7 +153,7 @@ func TestGetOrganizationByID(t *testing.T) {
 
 				w.WriteHeader(tt.statusCode)
 				if tt.serverResponse != nil {
-					json.NewEncoder(w).Encode(tt.serverResponse)
+					_ = json.NewEncoder(w).Encode(tt.serverResponse)
 				}
 			}))
 			defer server.Close()
@@ -218,7 +218,7 @@ func TestGetUserByEmail(t *testing.T) {
 
 				w.WriteHeader(tt.statusCode)
 				if tt.serverResponse != nil {
-					json.NewEncoder(w).Encode(tt.serverResponse)
+					_ = json.NewEncoder(w).Encode(tt.serverResponse)
 				}
 			}))
 			defer server.Close()
@@ -277,7 +277,7 @@ func TestGetCSATRatingsForUser(t *testing.T) {
 
 				w.WriteHeader(tt.statusCode)
 				if tt.serverResponse != nil {
-					json.NewEncoder(w).Encode(tt.serverResponse)
+					_ = json.NewEncoder(w).Encode(tt.serverResponse)
 				}
 			}))
 			defer server.Close()
@@ -298,7 +298,7 @@ func TestGetCSATRatingsForUser(t *testing.T) {
 func TestNewZendeskClientForTesting(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(map[string]interface{}{
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
 			"user": map[string]interface{}{
 				"id":   12345,
 				"name": "Test User",

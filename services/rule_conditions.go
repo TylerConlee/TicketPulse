@@ -88,14 +88,14 @@ func customFieldMatches(fields []zendesk.CustomField, fc FieldCondition) bool {
 		}
 		switch v := f.Value.(type) {
 		case string:
-			return strings.ToLower(v) == want
+			return strings.EqualFold(v, want)
 		case bool:
 			return strconv.FormatBool(v) == want
 		case float64:
 			return strconv.FormatFloat(v, 'f', -1, 64) == want
 		case []interface{}: // multi-select
 			for _, item := range v {
-				if s, ok := item.(string); ok && strings.ToLower(s) == want {
+				if s, ok := item.(string); ok && strings.EqualFold(s, want) {
 					return true
 				}
 			}

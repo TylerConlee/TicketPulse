@@ -203,7 +203,7 @@ func (h *AppHandler) OnDemandSummaryHandler(w http.ResponseWriter, r *http.Reque
 
 	// Set defaults if work day settings are not configured
 	workDayStart := time.Date(2000, 1, 1, 9, 0, 0, 0, time.UTC) // Default 9 AM
-	workDayEnd := time.Date(2000, 1, 1, 17, 0, 0, 0, time.UTC)   // Default 5 PM
+	workDayEnd := time.Date(2000, 1, 1, 17, 0, 0, 0, time.UTC)  // Default 5 PM
 	timezone := "UTC"
 	if user.WorkDayStartTime.Valid {
 		workDayStart = user.WorkDayStartTime.Time
@@ -255,5 +255,5 @@ func (h *AppHandler) OnDemandSummaryHandler(w http.ResponseWriter, r *http.Reque
 	}
 
 	// Return the summary as JSON
-	json.NewEncoder(w).Encode(map[string]string{"message": summary})
+	_ = json.NewEncoder(w).Encode(map[string]string{"message": summary})
 }

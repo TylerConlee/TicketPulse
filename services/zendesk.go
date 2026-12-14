@@ -209,7 +209,7 @@ func (zc *ZendeskClient) getJSON(ctx context.Context, url string, out interface{
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("zendesk returned status %s", resp.Status)
 	}
@@ -242,26 +242,30 @@ func processTickets(ctx context.Context, db db.Database, tickets []zendesk.Ticke
 					logging.Debug(logging.AreaPolling, "Ticket #%d: new_ticket -> sending alert", ticket.ID)
 					sendGenericAlert(ctx, db, alert, ticket, slaData, slackService, zc)
 				} else {
-					models.CreateSkippedAlert(ctx, db, models.SkippedAlert{
+					if err := models.CreateSkippedAlert(ctx, db, models.SkippedAlert{
 						TicketID:   int64(ticket.ID),
 						UserID:     int64(alert.User.ID),
 						Tag:        alert.Tag,
 						AlertType:  alert.AlertType,
 						SkipReason: models.SkipReasonNewTicketOutsideWindow,
-					})
+					}); err != nil {
+						log.Printf("Failed to record skipped alert: %v", err)
+					}
 				}
 			case AlertTypeTicketUpdate:
 				skipReason := shouldSendUpdateAlertWithReason(ticket, pollingState, zc)
 				if skipReason == "" {
 					sendGenericAlert(ctx, db, alert, ticket, slaData, slackService, zc)
 				} else {
-					models.CreateSkippedAlert(ctx, db, models.SkippedAlert{
+					if err := models.CreateSkippedAlert(ctx, db, models.SkippedAlert{
 						TicketID:   int64(ticket.ID),
 						UserID:     int64(alert.User.ID),
 						Tag:        alert.Tag,
 						AlertType:  alert.AlertType,
 						SkipReason: skipReason,
-					})
+					}); err != nil {
+						log.Printf("Failed to record skipped alert: %v", err)
+					}
 				}
 			case AlertTypeSLABreach, AlertTypeSLAReply, AlertTypeSLAResolution:
 				handleSLAAlerts(ctx, db, alert, ticket, slaData, slackService, zc)
@@ -318,10 +322,6 @@ func matchAlertsForTicket(ticket zendesk.Ticket, tagIndex map[string][]models.Ta
 	return matched
 }
 
-func shouldSendUpdateAlert(ticket zendesk.Ticket, pollingState *PollingState, zc *ZendeskClient) bool {
-	return shouldSendUpdateAlertWithReason(ticket, pollingState, zc) == ""
-}
-
 // shouldSendUpdateAlertWithReason returns an empty string if the alert should
 // be sent, or a skip reason constant if it should be skipped.
 func shouldSendUpdateAlertWithReason(ticket zendesk.Ticket, pollingState *PollingState, zc *ZendeskClient) string {
@@ -357,7 +357,9 @@ func sendGenericAlert(ctx context.Context, database db.Database, alert models.Ta
 		AlertType: alert.AlertType,
 		Timestamp: timestamp,
 	}
-	models.CreateAlertLog(ctx, database, alertLog)
+	if err := models.CreateAlertLog(ctx, database, alertLog); err != nil {
+		log.Printf("Failed to record alert log: %v", err)
+	}
 
 	slaInfo := slaData[ticket.ID]
 	logging.Debug(logging.AreaSlack, "Ticket #%d: sending Slack alert type=%s to channel=%s",
@@ -390,14 +392,16 @@ func handleSLAAlerts(ctx context.Context, database db.Database, alert models.Tag
 			if metric.Stage == "active" {
 				skipReason = models.SkipReasonSLAMetricMismatch
 			}
-			models.CreateSkippedAlert(ctx, database, models.SkippedAlert{
+			if err := models.CreateSkippedAlert(ctx, database, models.SkippedAlert{
 				TicketID:   int64(ticket.ID),
 				UserID:     int64(alert.User.ID),
 				Tag:        alert.Tag,
 				AlertType:  alert.AlertType,
 				SkipReason: skipReason,
 				MetricType: metric.Metric,
-			})
+			}); err != nil {
+				log.Printf("Failed to record skipped alert: %v", err)
+			}
 			continue
 		}
 
@@ -411,7 +415,7 @@ func handleSLAAlerts(ctx context.Context, database db.Database, alert models.Tag
 		if !useOldAlertType && alert.AlertType != alertType {
 			logging.Debug(logging.AreaSLA, "Ticket #%d: metric[%d] skipped: user wants %q but metric maps to %q",
 				ticket.ID, i, alert.AlertType, alertType)
-			models.CreateSkippedAlert(ctx, database, models.SkippedAlert{
+			if err := models.CreateSkippedAlert(ctx, database, models.SkippedAlert{
 				TicketID:   int64(ticket.ID),
 				UserID:     int64(alert.User.ID),
 				Tag:        alert.Tag,
@@ -419,7 +423,9 @@ func handleSLAAlerts(ctx context.Context, database db.Database, alert models.Tag
 				SkipReason: models.SkipReasonSLAMetricMismatch,
 				MetricType: metricType,
 				Label:      label,
-			})
+			}); err != nil {
+				log.Printf("Failed to record skipped alert: %v", err)
+			}
 			continue
 		}
 
@@ -432,13 +438,15 @@ func handleSLAAlerts(ctx context.Context, database db.Database, alert models.Tag
 
 		logAlert(alert, ticket, alertType)
 		timestamp := time.Now().Format("2006-01-02 15:04:05")
-		models.CreateAlertLog(ctx, database, models.AlertLog{
+		if err := models.CreateAlertLog(ctx, database, models.AlertLog{
 			UserID:    int64(alert.User.ID),
 			TicketID:  int64(ticket.ID),
 			Tag:       alert.Tag,
 			AlertType: alertType,
 			Timestamp: timestamp,
-		})
+		}); err != nil {
+			log.Printf("Failed to record alert log: %v", err)
+		}
 
 		filteredSLAInfo := SLAInfo{PolicyMetrics: []SLAPolicyMetric{metric}}
 		logging.Debug(logging.AreaSlack, "Ticket #%d: sending Slack SLA alert to channel=%s type=%s label=%q",
@@ -472,7 +480,7 @@ func isDuplicateSLAAlert(ctx context.Context, database db.Database, alert models
 	if existingAlert.Label == label {
 		logging.Debug(logging.AreaCache, "Ticket #%d: cache hit, same label=%q -> SKIPPING (dedup)",
 			ticket.ID, label)
-		models.CreateSkippedAlert(ctx, database, models.SkippedAlert{
+		if err := models.CreateSkippedAlert(ctx, database, models.SkippedAlert{
 			TicketID:   int64(ticket.ID),
 			UserID:     int64(alert.User.ID),
 			Tag:        alert.Tag,
@@ -480,13 +488,17 @@ func isDuplicateSLAAlert(ctx context.Context, database db.Database, alert models
 			SkipReason: models.SkipReasonSLADuplicate,
 			MetricType: metricType,
 			Label:      label,
-		})
+		}); err != nil {
+			log.Printf("Failed to record skipped alert: %v", err)
+		}
 		return true
 	}
 
 	logging.Debug(logging.AreaCache, "Ticket #%d: cache hit, label changed %q -> %q, clearing old entry",
 		ticket.ID, existingAlert.Label, label)
-	models.ClearSLAAlertCache(ctx, database, existingAlert.ID)
+	if err := models.ClearSLAAlertCache(ctx, database, existingAlert.ID); err != nil {
+		log.Printf("Failed to clear SLA alert cache: %v", err)
+	}
 	return false
 }
 
@@ -610,7 +622,7 @@ func (zc *ZendeskClient) GetRequesterByID(userID int64) (*User, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("zendesk returned status %s", resp.Status)
@@ -654,7 +666,7 @@ func (zc *ZendeskClient) GetOrganizationByID(organizationID int64) (*Organizatio
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("zendesk returned status %s", resp.Status)
@@ -746,7 +758,7 @@ func (zc *ZendeskClient) ListAllTags() ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("failed to fetch tags: %w", err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		if resp.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("zendesk tags API returned status %s", resp.Status)

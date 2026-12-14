@@ -18,7 +18,7 @@ Most settings live in the database and are managed in the web UI. Environment va
 | `TRUSTED_PROXY_CIDRS` | No | Comma-separated CIDRs of your reverse proxies, so sign-in rate limiting uses real client IPs. |
 | `ZENDESK_RATE_LIMIT_MS` | No | Delay between comment-fetch requests to Zendesk. Default 100. |
 | `LOG_FORMAT` | No | `json` for JSON logs; text otherwise. |
-| `LEGACY_TIMEZONE` | No | Only for upgrades: the zone this server ran in before stored times moved to UTC. See [Upgrading](upgrading.md#upgrading-to-the-utc-timestamps-release). |
+| `LEGACY_TIMEZONE` | No | Only for upgrades: the zone this server ran in before stored times moved to UTC. See [Upgrading](upgrading.md#timestamps-move-to-utc). |
 | `LOG_FILE` | No | Also write logs to this file. |
 | `DEBUG_AREAS` | No | Verbose logging: `zendesk`, `sla`, `cache`, `slack`, `polling`, `tags`, `scheduler`, `db`, or `all`. |
 | `SLACK_DEBUG` | No | `true` logs Slack client debug output. |

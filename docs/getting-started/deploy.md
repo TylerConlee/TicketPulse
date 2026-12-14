@@ -35,14 +35,27 @@ ZENDESK_OAUTH_CLIENT_SECRET=<secret>
 
 At least one sign-in method must be configured at startup: the three `ZENDESK_*` values (recommended) or Google's `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. See [Sign-in](../setup/sign-in.md) and the full [configuration reference](../reference/configuration.md).
 
-## 3. Run it
+## 3. Choose an image
+
+Images are published to GitHub Container Registry for amd64 and arm64:
+
+| Tag | What it is | Use it for |
+| --- | --- | --- |
+| `ghcr.io/tylerconlee/ticketpulse:1` | Latest 1.x release | **Recommended.** Picks up fixes and features, never a release that needs you to act. |
+| `ghcr.io/tylerconlee/ticketpulse:1.0.0` | One exact release | Controlling exactly when you upgrade |
+| `ghcr.io/tylerconlee/ticketpulse:latest` | Latest release, including a future 2.0 | Not recommended: a major release may need upgrade steps |
+| `ghcr.io/tylerconlee/ticketpulse:main` | Unreleased code from `main` | Testing only |
+
+The same tags are on Docker Hub as `tylerconlee/ticketpulse`. Releases and their notes are on the [releases page](https://github.com/TylerConlee/TicketPulse/releases).
+
+## 4. Run it
 
 === "Docker Compose"
 
     ```yaml
     services:
       ticketpulse:
-        image: tylerconlee/ticketpulse:latest
+        image: ghcr.io/tylerconlee/ticketpulse:1
         ports:
           - "127.0.0.1:8080:8080"
         env_file: .env
@@ -67,7 +80,7 @@ At least one sign-in method must be configured at startup: the three `ZENDESK_*`
       -p 127.0.0.1:8080:8080 \
       --env-file .env \
       -v ticketpulse-data:/data \
-      tylerconlee/ticketpulse:latest
+      ghcr.io/tylerconlee/ticketpulse:1
     ```
 
 === "Build from source"
@@ -80,13 +93,24 @@ At least one sign-in method must be configured at startup: the three `ZENDESK_*`
 
 TicketPulse listens on port 8080. Put your reverse proxy in front of it and point `BASE_URL` at the public address. If the proxy's address isn't the client's, set `TRUSTED_PROXY_CIDRS` so sign-in rate limiting sees real client IPs.
 
-## 4. Check it's running
+## 5. Check it's running
 
 ```bash
 curl -s https://ticketpulse.example.com/healthz
+# {"status":"ok","version":"1.0.0"}
 ```
 
 Then open the URL in a browser and sign in. The first person to sign in becomes the admin and is taken to the [first-run setup](first-run.md).
+
+## Upgrading
+
+Read the [upgrade guide](../reference/upgrading.md) for the version you're moving to, back up the database file, then pull the new image and restart:
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+Migrations run automatically at startup. **Admin > Diagnostics** shows the version that's running.
 
 ## Backups
 

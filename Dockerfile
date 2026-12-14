@@ -1,5 +1,7 @@
-# Build Stage
-FROM golang:1.25 AS builder
+# Build stage. Runs on the build machine's own architecture and cross-compiles
+# for the target, which is much faster than emulating arm64. The binary is pure
+# Go (CGO disabled; the SQLite driver is pure Go), so cross-compiling is safe.
+FROM --platform=$BUILDPLATFORM golang:1.25 AS builder
 
 WORKDIR /app
 
@@ -10,13 +12,29 @@ RUN go mod download
 # Copy the rest of the source code
 COPY . .
 
-# Ensure the binary is statically compiled for Alpine by disabling CGO,
-# and reduce binary size with linker flags.
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
+ARG VERSION=dev
+ARG COMMIT=""
+ARG BUILD_DATE=""
+
 ENV CGO_ENABLED=0
-RUN go build -ldflags="-s -w" -o ticketpulse .
+RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build \
+      -ldflags="-s -w \
+        -X github.com/TylerConlee/TicketPulse/buildinfo.Version=${VERSION} \
+        -X github.com/TylerConlee/TicketPulse/buildinfo.Commit=${COMMIT} \
+        -X github.com/TylerConlee/TicketPulse/buildinfo.Date=${BUILD_DATE}" \
+      -o ticketpulse .
 
 # Final Stage
 FROM alpine:3.22
+
+ARG VERSION=dev
+LABEL org.opencontainers.image.title="TicketPulse" \
+      org.opencontainers.image.description="Zendesk and Slack companion for support and customer success teams" \
+      org.opencontainers.image.source="https://github.com/TylerConlee/TicketPulse" \
+      org.opencontainers.image.documentation="https://tylerconlee.github.io/TicketPulse/" \
+      org.opencontainers.image.version="${VERSION}"
 
 RUN apk add --no-cache ca-certificates wget
 

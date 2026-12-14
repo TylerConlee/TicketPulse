@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/TylerConlee/TicketPulse/buildinfo"
 	"github.com/TylerConlee/TicketPulse/db"
 	"github.com/TylerConlee/TicketPulse/middlewares"
 	"github.com/TylerConlee/TicketPulse/models"
@@ -79,6 +80,7 @@ func (h *AppHandler) getCommonData(r *http.Request, title string) (map[string]in
 		"CSRFField":     template.HTML(csrf.TemplateField(r)),
 		"AlertCount":    alertCount,
 		"CSPNonce":      middlewares.GetCSPNonce(r),
+		"Version":       buildinfo.String(),
 	}
 	if user.Role == models.AdminRole {
 		data["ZendeskAuthNotice"] = h.zendeskAuthNotice()

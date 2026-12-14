@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"sort"
@@ -161,20 +163,13 @@ func (h *AppHandler) AccountDetailHandler(w http.ResponseWriter, r *http.Request
 		return
 	}
 	cfg := services.LoadCustomerSuccessSettings(h.configGetter())
-	scored, err := services.BuildScoredAccounts(r.Context(), h.DB, cfg, time.Now())
-	if err != nil {
-		http.Error(w, "Unable to load account", http.StatusInternalServerError)
+	acct, err := services.BuildScoredAccount(r.Context(), h.DB, cfg, time.Now(), orgID)
+	if errors.Is(err, sql.ErrNoRows) {
+		http.NotFound(w, r)
 		return
 	}
-	var acct *services.ScoredAccount
-	for i := range scored {
-		if scored[i].OrgID == orgID {
-			acct = &scored[i]
-			break
-		}
-	}
-	if acct == nil {
-		http.NotFound(w, r)
+	if err != nil {
+		http.Error(w, "Unable to load account", http.StatusInternalServerError)
 		return
 	}
 	data["Title"] = acct.Name

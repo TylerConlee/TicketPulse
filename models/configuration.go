@@ -2,6 +2,7 @@ package models
 
 import (
 	"database/sql"
+	"fmt"
 
 	"github.com/TylerConlee/TicketPulse/db"
 )
@@ -33,7 +34,10 @@ func GetConfiguration(db db.Database, key string) (string, error) {
 	if SensitiveKeys[key] {
 		decrypted, err := decrypt(value)
 		if err != nil {
-			return value, nil
+			// Returning the ciphertext would send it to Slack or Zendesk as if it
+			// were the credential. This happens when SESSION_KEY changes (or is
+			// unset, which picks a random key on every start).
+			return "", fmt.Errorf("cannot decrypt stored %s (was SESSION_KEY changed? re-enter it in Settings): %w", key, err)
 		}
 		return decrypted, nil
 	}

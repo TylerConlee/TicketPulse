@@ -59,16 +59,7 @@ func (h *AppHandler) SetupHandler(w http.ResponseWriter, r *http.Request) {
 		"ZendeskLoginRedirect": zendeskLoginRedirectURL(),
 	}
 
-	t, err := template.ParseFiles("templates/setup/wizard.html", "templates/partials/zendesk_auth.html")
-	if err != nil {
-		log.Println("Error parsing setup template:", err)
-		http.Error(w, "Error loading setup wizard", http.StatusInternalServerError)
-		return
-	}
-	if err := t.Execute(w, data); err != nil {
-		log.Println("Error rendering setup template:", err)
-		http.Error(w, "Error rendering setup wizard", http.StatusInternalServerError)
-	}
+	renderPage(w, "wizard.html", data, "templates/setup/wizard.html")
 }
 
 func (h *AppHandler) handleSetupPost(w http.ResponseWriter, r *http.Request) {

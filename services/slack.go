@@ -24,13 +24,15 @@ import (
 
 type SlackService struct {
 	client        *slack.Client
-	socketMode    *socketmode.Client
 	ready         bool
 	sseServer     *middlewares.SSEServer
 	DB            db.Database
-	channels      []slack.Channel
 	ZendeskClient *ZendeskClient
 
+	channelsMu sync.RWMutex
+	channels   []slack.Channel
+
+	// Socket Mode connection state, shown on the Integrations page.
 	socketMu        sync.Mutex
 	socketConnected bool
 	socketDetail    string
@@ -87,38 +89,58 @@ func NewSlackService(db db.Database, sseServer *middlewares.SSEServer) (*SlackSe
 		slack.OptionHTTPClient(slackHTTPClient()),
 	)
 	broadcastStatusUpdates(sseServer, "slack", "connected", "")
-	socketMode := socketmode.New(client, socketmode.OptionDebug(slackDebug))
 
+	svc := &SlackService{
+		client:    client,
+		ready:     true,
+		sseServer: sseServer,
+		DB:        db,
+	}
+	channels, err := svc.fetchChannels(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	svc.channels = channels
+	return svc, nil
+}
+
+// fetchChannels lists every public and private channel the bot can see.
+func (s *SlackService) fetchChannels(ctx context.Context) ([]slack.Channel, error) {
 	params := &slack.GetConversationsParameters{
 		ExcludeArchived: true,
 		Types:           []string{"public_channel", "private_channel"},
-		Limit:           100,
+		Limit:           200,
 	}
-
-	var allChannels []slack.Channel
+	var all []slack.Channel
 	for {
-		channels, nextCursor, err := client.GetConversations(params)
+		channels, nextCursor, err := s.client.GetConversationsContext(ctx, params)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get Slack conversations: %w", err)
 		}
-
-		allChannels = append(allChannels, channels...)
-
+		all = append(all, channels...)
 		if nextCursor == "" {
-			break
+			return all, nil
 		}
-
 		params.Cursor = nextCursor
-		time.Sleep(1 * time.Second)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(time.Second): // conversations.list is a Tier 2 method
+		}
 	}
-	return &SlackService{
-		client:     client,
-		socketMode: socketMode,
-		ready:      true,
-		sseServer:  sseServer,
-		DB:         db,
-		channels:   allChannels,
-	}, nil
+}
+
+// RefreshChannels re-reads the channel list so channels created or joined
+// after startup show up in the alert and account settings.
+func (s *SlackService) RefreshChannels(ctx context.Context) error {
+	channels, err := s.fetchChannels(ctx)
+	if err != nil {
+		return err
+	}
+	s.channelsMu.Lock()
+	s.channels = channels
+	s.channelsMu.Unlock()
+	return nil
 }
 
 // IsReady checks if the Slack service is ready
@@ -127,95 +149,111 @@ func (s *SlackService) IsReady() bool {
 }
 
 func (s *SlackService) GetConversations() ([]slack.Channel, error) {
-	return s.channels, nil
+	s.channelsMu.RLock()
+	defer s.channelsMu.RUnlock()
+	return append([]slack.Channel(nil), s.channels...), nil
 }
 
-func (s *SlackService) SendAlert(channelID, message string) error {
-	attachment := slack.Attachment{
-		Text:       "This ticket needs attention",
-		CallbackID: "ticket_alert",
-		Blocks: slack.Blocks{
-			BlockSet: []slack.Block{
-				slack.NewSectionBlock(slack.NewTextBlockObject("mrkdwn", message, false, false), nil, nil),
-				slack.NewActionBlock("acknowledge_block", slack.NewButtonBlockElement("acknowledge", "acknowledge", slack.NewTextBlockObject("plain_text", "Acknowledge", false, false))),
-			},
-		},
-	}
-
-	_, _, err := s.client.PostMessage(
-		channelID,
-		slack.MsgOptionAttachments(attachment),
-	)
-	if err != nil {
-		return fmt.Errorf("failed to send message: %w", err)
-	}
-	return nil
-}
-
+// StartSocketMode keeps a Socket Mode connection running until ctx ends. If the
+// connection exits (network loss, revoked token), it reconnects with backoff
+// using a fresh client, so Acknowledge buttons keep working.
 func (s *SlackService) StartSocketMode(ctx context.Context) {
+	backoff := 5 * time.Second
+	for ctx.Err() == nil {
+		started := time.Now()
+		s.runSocketMode(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if time.Since(started) > 10*time.Minute {
+			backoff = 5 * time.Second // it was healthy for a while
+		}
+		log.Printf("Socket mode: connection ended; reconnecting in %s", backoff)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+		if backoff < 5*time.Minute {
+			backoff *= 2
+		}
+	}
+}
+
+func (s *SlackService) runSocketMode(ctx context.Context) {
+	slackDebug := os.Getenv("SLACK_DEBUG") == "true"
+	sm := socketmode.New(s.client, socketmode.OptionDebug(slackDebug))
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	done := make(chan struct{})
 	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				log.Printf("PANIC in socket mode event handler: %v", r)
-			}
-		}()
+		defer close(done)
 		for {
 			select {
-			case <-ctx.Done():
-				log.Println("Slack socket mode event handler stopped (context cancelled)")
+			case <-runCtx.Done():
 				return
-			case evt, ok := <-s.socketMode.Events:
+			case evt, ok := <-sm.Events:
 				if !ok {
 					return
 				}
-				log.Printf("Socket mode event: type=%s dataType=%T", evt.Type, evt.Data)
-				switch evt.Type {
-				case socketmode.EventTypeInteractive:
-					log.Printf("Socket mode: received interactive event")
-					callback, ok := evt.Data.(slack.InteractionCallback)
-					if !ok {
-						log.Printf("Socket mode: interactive event data is not InteractionCallback, acking anyway")
-						s.socketMode.Ack(*evt.Request)
-						continue
-					}
-					log.Printf("Socket mode: acknowledging request %s", evt.Request.EnvelopeID)
-					s.socketMode.Ack(*evt.Request)
-
-					if callback.Type == slack.InteractionTypeBlockActions {
-						if len(callback.ActionCallback.BlockActions) > 0 {
-							action := callback.ActionCallback.BlockActions[0]
-							log.Printf("Socket mode: block action received: actionID=%s value=%s", action.ActionID, action.Value)
-							if action.ActionID == "acknowledge" {
-								go s.HandleAcknowledge(&callback)
-							}
-						}
-					}
-				case socketmode.EventTypeConnected:
-					integrations.Default.RecordCall(SlackIntegrationID, nil)
-					s.setSocketState(true, "")
-				case socketmode.EventTypeConnectionError, socketmode.EventTypeInvalidAuth, socketmode.EventTypeIncomingError, socketmode.EventTypeErrorBadMessage:
-					msg := fmt.Sprintf("Socket Mode %s: %v", evt.Type, evt.Data)
-					integrations.Default.RecordCall(SlackIntegrationID, errors.New(msg))
-					s.setSocketState(false, msg)
-				case socketmode.EventTypeDisconnect:
-					s.setSocketState(false, "disconnected; reconnecting")
-				default:
-					log.Printf("Socket mode: received event type: %s", evt.Type)
-				}
+				s.handleSocketEvent(sm, &evt)
 			}
 		}
 	}()
 
-	go func() {
-		<-ctx.Done()
-		log.Println("Shutting down Slack socket mode...")
-	}()
-
-	log.Printf("Socket mode: calling Run() - will block until disconnected")
-	if err := s.socketMode.RunContext(ctx); err != nil {
+	if err := sm.RunContext(runCtx); err != nil && ctx.Err() == nil {
 		log.Printf("Socket mode: RunContext exited with error: %v", err)
-	} else {
-		log.Printf("Socket mode: RunContext exited cleanly")
+		s.setSocketState(false, "connection ended ("+err.Error()+"); reconnecting")
+	} else if ctx.Err() == nil {
+		s.setSocketState(false, "connection ended; reconnecting")
+	}
+	cancel()
+	<-done
+}
+
+// handleSocketEvent handles one Socket Mode event. A panic is contained to the
+// event, so one bad payload can't stop later button clicks from being handled.
+func (s *SlackService) handleSocketEvent(sm *socketmode.Client, evt *socketmode.Event) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("PANIC in socket mode event handler: %v", r)
+		}
+	}()
+	logging.Debug(logging.AreaSlack, "Socket mode event: type=%s dataType=%T", evt.Type, evt.Data)
+	switch evt.Type {
+	case socketmode.EventTypeConnected:
+		integrations.Default.RecordCall(SlackIntegrationID, nil)
+		s.setSocketState(true, "")
+	case socketmode.EventTypeConnectionError, socketmode.EventTypeInvalidAuth,
+		socketmode.EventTypeIncomingError, socketmode.EventTypeErrorBadMessage:
+		msg := fmt.Sprintf("Socket Mode %s: %v", evt.Type, evt.Data)
+		integrations.Default.RecordCall(SlackIntegrationID, errors.New(msg))
+		s.setSocketState(false, msg)
+	case socketmode.EventTypeDisconnect:
+		s.setSocketState(false, "disconnected; reconnecting")
+	}
+	if evt.Type != socketmode.EventTypeInteractive {
+		return
+	}
+	if evt.Request != nil {
+		sm.Ack(*evt.Request)
+	}
+	callback, ok := evt.Data.(slack.InteractionCallback)
+	if !ok || callback.Type != slack.InteractionTypeBlockActions || len(callback.ActionCallback.BlockActions) == 0 {
+		return
+	}
+	action := callback.ActionCallback.BlockActions[0]
+	logging.Debug(logging.AreaSlack, "Socket mode: block action actionID=%s value=%s", action.ActionID, action.Value)
+	if action.ActionID == "acknowledge" {
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					log.Printf("PANIC in acknowledge handler: %v", r)
+				}
+			}()
+			s.HandleAcknowledge(&callback)
+		}()
 	}
 }
 
@@ -256,7 +294,7 @@ func (s *SlackService) HandleAcknowledge(callback *slack.InteractionCallback) {
 			zendeskErrors = append(zendeskErrors, "could not resolve Slack user email")
 		} else {
 			// Look up the Zendesk user by email to get their Zendesk user ID
-			zdUser, err := s.ZendeskClient.GetUserByEmail(userInfo.Email)
+			zdUser, err := s.ZendeskClient.GetUserByEmail(context.Background(), userInfo.Email)
 			if err != nil {
 				log.Printf("HandleAcknowledge: failed to find Zendesk user for %s: %v", userInfo.Email, err)
 				zendeskErrors = append(zendeskErrors, "Zendesk user not found")
@@ -309,16 +347,6 @@ func (s *SlackService) HandleAcknowledge(callback *slack.InteractionCallback) {
 			log.Printf("HandleAcknowledge: failed to record acknowledgment for ticket %d: %v", ticketID, err)
 		}
 	}
-}
-
-// SendSlackMessage creates a temporary ZendeskClient for backward compatibility.
-// Prefer SendSlackMessageWithClient when a ZendeskClient is already available.
-func (s *SlackService) SendSlackMessage(channelID, alertType, slaLabel string, ticket *zendesk.Ticket, slaInfo *SLAInfo, alertTag string, color string) error {
-	zc, err := NewZendeskClient(s.DB)
-	if err != nil {
-		return fmt.Errorf("failed to create Zendesk client: %v", err)
-	}
-	return s.SendSlackMessageWithClient(channelID, alertType, slaLabel, ticket, slaInfo, alertTag, color, zc)
 }
 
 // SendSlackMessageWithClient sends a Slack alert, reusing the provided ZendeskClient
@@ -529,46 +557,104 @@ func broadcastStatusUpdates(sseServer *middlewares.SSEServer, service, status, e
 	sseServer.NotifyAll(string(message))
 }
 
-func sendSlackDM(slackService *SlackService, slackUserID string, unreadTickets []zendesk.Ticket, openTicketsWithSLA []zendesk.Ticket, csatRatings []SatisfactionRating, slaData map[int64]SLAInfo) error {
+// summaryListLimit caps how many tickets each summary section lists. Slack
+// allows at most 50 blocks per message and 3,000 characters per section.
+const summaryListLimit = 15
+
+func sendSlackDM(slackService *SlackService, slackUserID string, sum *DailySummary) error {
+	if slackService == nil || slackService.client == nil {
+		return errors.New("slack is not connected yet")
+	}
+	_, _, err := slackService.client.PostMessage(slackUserID, slack.MsgOptionBlocks(summaryBlocks(sum, time.Now())...),
+		slack.MsgOptionText("Your daily summary", false))
+	return err
+}
+
+// summaryBlocks renders a daily summary in a fixed number of blocks, however
+// many tickets it covers.
+func summaryBlocks(sum *DailySummary, now time.Time) []slack.Block {
+	section := func(text string) slack.Block {
+		return slack.NewSectionBlock(slack.NewTextBlockObject("mrkdwn", text, false, false), nil, nil)
+	}
+	link := func(t *zendesk.Ticket) string {
+		subject := slackEscape(t.Subject)
+		if len([]rune(subject)) > 80 {
+			subject = string([]rune(subject)[:79]) + "…"
+		}
+		if sum.Subdomain == "" {
+			return fmt.Sprintf("#%d %s", t.ID, subject)
+		}
+		return fmt.Sprintf("<https://%s.zendesk.com/agent/tickets/%d|#%d> %s", sum.Subdomain, t.ID, t.ID, subject)
+	}
+	list := func(title string, tickets []zendesk.Ticket, extra func(*zendesk.Ticket) string, note string) slack.Block {
+		var b strings.Builder
+		fmt.Fprintf(&b, "*%s (%d)*", title, len(tickets))
+		for i := range tickets {
+			if i == summaryListLimit {
+				fmt.Fprintf(&b, "\n…and %d more", len(tickets)-summaryListLimit)
+				break
+			}
+			b.WriteString("\n• " + link(&tickets[i]))
+			if extra != nil {
+				b.WriteString(" · " + extra(&tickets[i]))
+			}
+		}
+		if note != "" {
+			b.WriteString("\n_" + note + "_")
+		}
+		return section(b.String())
+	}
+
 	blocks := []slack.Block{
-		slack.NewSectionBlock(slack.NewTextBlockObject("mrkdwn", "*Your Daily Summary*", false, false), nil, nil),
+		slack.NewHeaderBlock(slack.NewTextBlockObject("plain_text", "Your daily summary", false, false)),
+		slack.NewContextBlock("", slack.NewTextBlockObject("mrkdwn",
+			fmt.Sprintf("%d tickets updated since %s", len(sum.Updated), slackDate(sum.Since)), false, false)),
 		slack.NewDividerBlock(),
 	}
 
-	// Add Unread Tickets Block
-	if len(unreadTickets) > 0 {
-		blocks = append(blocks, slack.NewSectionBlock(slack.NewTextBlockObject("mrkdwn", "*Unread Tickets*:", false, false), nil, nil))
-		for i := range unreadTickets {
-			ticket := &unreadTickets[i]
-			ticketInfo := fmt.Sprintf("• *%s* (ID: %d)\n", ticket.Subject, ticket.ID)
-			blocks = append(blocks, slack.NewSectionBlock(slack.NewTextBlockObject("mrkdwn", ticketInfo, false, false), nil, nil))
-		}
-		blocks = append(blocks, slack.NewDividerBlock())
+	note := ""
+	if sum.AwaitingCapped {
+		note = fmt.Sprintf("Checked the first %d updated tickets.", maxAwaitingChecks)
+	}
+	if len(sum.AwaitingReply) > 0 || note != "" {
+		blocks = append(blocks, list("Waiting on your reply", sum.AwaitingReply, nil, note))
+	} else {
+		blocks = append(blocks, section("*Waiting on your reply*\nNothing: the customer doesn't have the last word on any of your updated tickets."))
 	}
 
-	// Add Open Tickets with SLA Block
-	if len(openTicketsWithSLA) > 0 {
-		blocks = append(blocks, slack.NewSectionBlock(slack.NewTextBlockObject("mrkdwn", "*Open Tickets with Active SLAs*:", false, false), nil, nil))
-		for i := range openTicketsWithSLA {
-			ticket := &openTicketsWithSLA[i]
-			slaLabel := GetSLALabel(ticket, slaData)
-			ticketInfo := fmt.Sprintf("• *%s* (ID: %d) - SLA: %s\n", ticket.Subject, ticket.ID, slaLabel)
-			blocks = append(blocks, slack.NewSectionBlock(slack.NewTextBlockObject("mrkdwn", ticketInfo, false, false), nil, nil))
-		}
-		blocks = append(blocks, slack.NewDividerBlock())
+	if len(sum.WithActiveSLA) > 0 {
+		blocks = append(blocks, list("Active SLAs", sum.WithActiveSLA, func(t *zendesk.Ticket) string {
+			return GetSLALabel(t, sum.SLAData, now)
+		}, ""))
 	}
 
-	// Add CSAT Ratings Block
-	if len(csatRatings) > 0 {
-		blocks = append(blocks, slack.NewSectionBlock(slack.NewTextBlockObject("mrkdwn", "*CSAT Ratings*:", false, false), nil, nil))
-		for _, csat := range csatRatings {
-			ratingInfo := fmt.Sprintf("• *%s/5* - %s\n", csat.Score, csat.Comment)
-			blocks = append(blocks, slack.NewSectionBlock(slack.NewTextBlockObject("mrkdwn", ratingInfo, false, false), nil, nil))
+	if len(sum.CSAT) > 0 {
+		var b strings.Builder
+		fmt.Fprintf(&b, "*Satisfaction ratings (%d)*", len(sum.CSAT))
+		for i, r := range sum.CSAT {
+			if i == summaryListLimit {
+				fmt.Fprintf(&b, "\n…and %d more", len(sum.CSAT)-summaryListLimit)
+				break
+			}
+			icon := ":+1:"
+			if r.Score == "bad" {
+				icon = ":-1:"
+			}
+			comment := slackEscape(r.Comment)
+			if len([]rune(comment)) > 150 {
+				comment = string([]rune(comment)[:149]) + "…"
+			}
+			if comment == "" {
+				comment = "_no comment_"
+			}
+			fmt.Fprintf(&b, "\n%s #%d: %s", icon, r.TicketID, comment)
 		}
-		blocks = append(blocks, slack.NewDividerBlock())
+		blocks = append(blocks, section(b.String()))
 	}
+	return blocks
+}
 
-	// Send the message
-	_, _, err := slackService.client.PostMessage(slackUserID, slack.MsgOptionBlocks(blocks...))
-	return err
+// slackEscape escapes the characters Slack's mrkdwn treats as control syntax.
+func slackEscape(s string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
 }

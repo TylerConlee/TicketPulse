@@ -15,7 +15,7 @@ type cspNonceKey struct{}
 // GenerateCSPNonce creates a cryptographically random nonce for CSP.
 func GenerateCSPNonce() string {
 	b := make([]byte, 16)
-	rand.Read(b)
+	_, _ = rand.Read(b) // crypto/rand.Read never returns an error (Go 1.24+)
 	return base64.StdEncoding.EncodeToString(b)
 }
 

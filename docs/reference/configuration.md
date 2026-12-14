@@ -18,6 +18,7 @@ Most settings live in the database and are managed in the web UI. Environment va
 | `TRUSTED_PROXY_CIDRS` | No | Comma-separated CIDRs of your reverse proxies, so sign-in rate limiting uses real client IPs. |
 | `ZENDESK_RATE_LIMIT_MS` | No | Delay between comment-fetch requests to Zendesk. Default 100. |
 | `LOG_FORMAT` | No | `json` for JSON logs; text otherwise. |
+| `TEMPLATE_RELOAD` | No | `true` re-reads page templates on every request (development only). By default they are parsed once at first use. |
 | `LEGACY_TIMEZONE` | No | Only for upgrades: the zone this server ran in before stored times moved to UTC. See [Upgrading](upgrading.md#timestamps-move-to-utc). |
 | `LOG_FILE` | No | Also write logs to this file. |
 | `DEBUG_AREAS` | No | Verbose logging: `zendesk`, `sla`, `cache`, `slack`, `polling`, `tags`, `scheduler`, `db`, or `all`. |
@@ -39,6 +40,6 @@ Most settings live in the database and are managed in the web UI. Environment va
 | Alert rules | Alerts |
 | Personal daily summary, Slack link | Profile |
 
-Secrets saved in the web UI (OAuth client secret, Slack tokens, a legacy API token) are encrypted at rest with `SESSION_KEY`.
+Secrets saved in the web UI (OAuth client secret, Slack tokens, a legacy API token) are encrypted at rest with `SESSION_KEY`. If `SESSION_KEY` changes, those secrets can no longer be decrypted: TicketPulse reports them as missing, and you re-enter them in Settings.
 
 Times are stored in UTC. They are shown in the display timezone, or in the timezone on each person's profile if they set one. The server's own timezone setting doesn't affect TicketPulse.

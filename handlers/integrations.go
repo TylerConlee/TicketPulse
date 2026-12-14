@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"html/template"
 	"log"
 	"net/http"
 	"time"
@@ -81,16 +80,7 @@ func (h *AppHandler) IntegrationsHandler(w http.ResponseWriter, r *http.Request,
 	}
 	data["Integrations"] = views
 
-	funcs := template.FuncMap{"ago": humanAgo}
-	t, err := template.New("").Funcs(funcs).ParseFiles("templates/layout.html", "templates/admin/integrations.html")
-	if err != nil {
-		log.Printf("Error parsing integrations template: %v", err)
-		http.Error(w, "Unable to render template", http.StatusInternalServerError)
-		return
-	}
-	if err := t.ExecuteTemplate(w, "layout.html", data); err != nil {
-		log.Printf("Error rendering integrations template: %v", err)
-	}
+	renderPage(w, "layout.html", data, "templates/layout.html", "templates/admin/integrations.html")
 }
 
 // TestIntegrationHandler runs an integration's live connection test.

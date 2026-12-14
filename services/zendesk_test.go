@@ -11,104 +11,38 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestTagMatches(t *testing.T) {
-	tests := []struct {
-		name       string
-		alertTag   string
-		ticketTags []string
-		expected   bool
-	}{
-		{
-			name:       "Tag matches exactly",
-			alertTag:   "urgent",
-			ticketTags: []string{"billing", "urgent", "support"},
-			expected:   true,
-		},
-		{
-			name:       "Tag does not match",
-			alertTag:   "urgent",
-			ticketTags: []string{"billing", "support"},
-			expected:   false,
-		},
-		{
-			name:       "Empty ticket tags",
-			alertTag:   "urgent",
-			ticketTags: []string{},
-			expected:   false,
-		},
-		{
-			name:       "Single matching tag",
-			alertTag:   "urgent",
-			ticketTags: []string{"urgent"},
-			expected:   true,
-		},
-		{
-			name:       "Case sensitive - no match",
-			alertTag:   "Urgent",
-			ticketTags: []string{"urgent"},
-			expected:   false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := tagMatches(tt.alertTag, tt.ticketTags)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
 func TestIsNewTicket(t *testing.T) {
 	now := time.Now()
+	// The previous poll started 5m40s ago (5 minute sleep + a 40s poll).
+	window := PollWindow{Since: now.Add(-5*time.Minute - 40*time.Second), Now: now}
 
 	tests := []struct {
 		name      string
-		createdAt time.Time
+		createdAt *time.Time
 		expected  bool
 	}{
-		{
-			name:      "Ticket created just now",
-			createdAt: now,
-			expected:  true,
-		},
-		{
-			name:      "Ticket created 2 minutes ago",
-			createdAt: now.Add(-2 * time.Minute),
-			expected:  true,
-		},
-		{
-			name:      "Ticket created 4 minutes ago",
-			createdAt: now.Add(-4 * time.Minute),
-			expected:  true,
-		},
-		{
-			name:      "Ticket created 6 minutes ago - not new",
-			createdAt: now.Add(-6 * time.Minute),
-			expected:  false,
-		},
-		{
-			name:      "Ticket created 1 hour ago - not new",
-			createdAt: now.Add(-1 * time.Hour),
-			expected:  false,
-		},
-		{
-			name:      "Ticket created 1 day ago - not new",
-			createdAt: now.Add(-24 * time.Hour),
-			expected:  false,
-		},
+		{"created just now", ptrTime(now), true},
+		{"created just after the previous poll started", ptrTime(window.Since.Add(5 * time.Second)), true},
+		{"created just before the previous poll (inside search overlap)", ptrTime(window.Since.Add(-2 * time.Minute)), true},
+		{"created before the overlap", ptrTime(window.Since.Add(-searchOverlap - time.Minute)), false},
+		{"created a day ago", ptrTime(now.Add(-24 * time.Hour)), false},
+		{"no created_at", nil, false},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			createdAt := tt.createdAt
-			ticket := zendesk.Ticket{
-				CreatedAt: &createdAt,
-			}
-			result := isNewTicket(&ticket)
-			assert.Equal(t, tt.expected, result)
+			ticket := zendesk.Ticket{CreatedAt: tt.createdAt}
+			assert.Equal(t, tt.expected, isNewTicket(&ticket, window))
 		})
 	}
+
+	t.Run("catch-up after an outage is bounded", func(t *testing.T) {
+		long := PollWindow{Since: now.Add(-72 * time.Hour), Now: now}
+		ticket := zendesk.Ticket{CreatedAt: ptrTime(now.Add(-48 * time.Hour))}
+		assert.False(t, isNewTicket(&ticket, long))
+	})
 }
+
+func ptrTime(t time.Time) *time.Time { return &t }
 
 func TestIsUpdatedTicket(t *testing.T) {
 	now := time.Now()
@@ -371,37 +305,22 @@ func TestMetricTypeConstants(t *testing.T) {
 	assert.Equal(t, "resolution_time", MetricTypeResolution)
 }
 
-func TestGetSLALabel_WithSLAData(t *testing.T) {
+func TestGetSLALabel(t *testing.T) {
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
 	slaData := map[int64]SLAInfo{
 		100: {PolicyMetrics: []SLAPolicyMetric{
-			{Metric: "reply_time", Hours: 2, Minutes: 30},
+			{Metric: "full_resolution_time", Stage: "active", BreachAt: now.Add(26 * time.Hour)},
+			{Metric: "next_reply_time", Stage: "active", BreachAt: now.Add(2*time.Hour + 30*time.Minute)},
+			{Metric: "first_reply_time", Stage: "achieved", BreachAt: now.Add(-time.Hour)},
 		}},
+		101: {PolicyMetrics: []SLAPolicyMetric{{Metric: "next_reply_time", Stage: "active", BreachAt: now.Add(-45 * time.Minute)}}},
+		102: {PolicyMetrics: []SLAPolicyMetric{}},
 	}
-	ticket := zendesk.Ticket{}
-	ticket.ID = 100
-
-	label := GetSLALabel(&ticket, slaData)
-	assert.Equal(t, "reply_time - 2 hours 30 minutes remaining", label)
-}
-
-func TestGetSLALabel_NoSLAData(t *testing.T) {
-	slaData := map[int64]SLAInfo{}
-	ticket := zendesk.Ticket{}
-	ticket.ID = 999
-
-	label := GetSLALabel(&ticket, slaData)
-	assert.Equal(t, "No SLA", label)
-}
-
-func TestGetSLALabel_EmptyMetrics(t *testing.T) {
-	slaData := map[int64]SLAInfo{
-		100: {PolicyMetrics: []SLAPolicyMetric{}},
-	}
-	ticket := zendesk.Ticket{}
-	ticket.ID = 100
-
-	label := GetSLALabel(&ticket, slaData)
-	assert.Equal(t, "No SLA", label)
+	label := func(id int64) string { return GetSLALabel(&zendesk.Ticket{ID: id}, slaData, now) }
+	assert.Equal(t, "next_reply_time: breaches in 2h 30m", label(100), "most urgent active metric")
+	assert.Equal(t, "next_reply_time: breached 45m ago", label(101))
+	assert.Equal(t, "No active SLA", label(102))
+	assert.Equal(t, "No SLA", label(999))
 }
 
 func TestAssignTicket_Success(t *testing.T) {

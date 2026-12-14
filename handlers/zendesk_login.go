@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html/template"
 	"io"
 	"log"
 	"net/http"
@@ -71,15 +70,7 @@ func (h *AppHandler) LoginPageHandler(w http.ResponseWriter, r *http.Request) {
 		"ZendeskHost":    s.Subdomain + ".zendesk.com",
 		"Error":          loginErrorMessage(r.URL.Query().Get("error")),
 	}
-	t, err := template.ParseFiles("templates/login.html")
-	if err != nil {
-		log.Println("Error parsing login template:", err)
-		http.Error(w, "Error loading login page", http.StatusInternalServerError)
-		return
-	}
-	if err := t.Execute(w, data); err != nil {
-		log.Println("Error rendering login template:", err)
-	}
+	renderPage(w, "login.html", data, "templates/login.html")
 }
 
 func loginErrorMessage(code string) string {

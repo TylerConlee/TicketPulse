@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"html/template"
 	"log"
 	"net/http"
 	"net/mail"
@@ -29,22 +28,7 @@ func (h *AppHandler) renderTemplate(w http.ResponseWriter, tmpl string, data int
 		return
 	}
 
-	t, err := template.New("").Funcs(funcMap).ParseFiles("templates/layout.html", tmpl)
-	if err == nil {
-		t, err = t.ParseGlob("templates/partials/*.html")
-	}
-	if err != nil {
-		log.Println("Error parsing template:", err)
-		http.Error(w, "Error parsing template", http.StatusInternalServerError)
-		return
-	}
-
-	err = t.ExecuteTemplate(w, "layout.html", data)
-	if err != nil {
-		log.Println("Error rendering template:", err)
-		http.Error(w, "Error rendering template", http.StatusInternalServerError)
-		return
-	}
+	renderPage(w, "layout.html", data, "templates/layout.html", tmpl)
 }
 
 func (h *AppHandler) UserManagementHandler(w http.ResponseWriter, r *http.Request) {

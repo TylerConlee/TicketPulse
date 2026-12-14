@@ -1,4 +1,9 @@
-# TicketPulse
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="static/brand/logo-dark.svg">
+    <img src="static/brand/logo.svg" alt="TicketPulse" height="64">
+  </picture>
+</h1>
 
 TicketPulse is a Zendesk and Slack companion for support and customer success teams. It provides SLA alerting, rule-based notifications, a live SLA board, account health scoring, and configurable daily summaries, with a web UI for managing users, rules and settings.
 

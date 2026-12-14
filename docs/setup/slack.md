@@ -45,6 +45,8 @@ What the scopes are for:
 
 Interactivity powers the **Acknowledge** button on alerts.
 
+**Optional: give the app TicketPulse's icon.** A manifest can't set an icon, so in **Basic Information > Display Information**, upload [the TicketPulse app icon](../assets/brand/app-icon-512.png) (512×512 PNG) and set **Background color** to `#A21CAF`. You can also use your own icon if you'd rather match your company's look.
+
 ## 2. Create the tokens
 
 1. **App-level token:** in the app's settings, open **Basic Information > App-Level Tokens**, click **Generate Token and Scopes**, add the `connections:write` scope, and generate it. Copy the `xapp-…` token.

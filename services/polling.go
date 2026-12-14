@@ -31,6 +31,7 @@ type PollingResult struct {
 	SLATicketsCount       int
 	UpdatedTicketsCount   int
 	ProcessedTicketsCount int
+	FailedSends           int // Slack alerts that were rejected and will be retried
 	Error                 error
 }
 
@@ -151,7 +152,7 @@ func (ps *PollingService) PollOnce(ctx context.Context) (result PollingResult) {
 	if len(allTickets) == 0 {
 		log.Println("No tickets to process")
 	} else {
-		processTickets(ctx, ps.db, allTickets, slaData, ps.sseServer, ps.slackService, zendeskClient, window)
+		result.FailedSends = processTickets(ctx, ps.db, allTickets, slaData, ps.sseServer, ps.slackService, zendeskClient, window)
 		result.ProcessedTicketsCount = len(allTickets)
 	}
 
@@ -161,7 +162,18 @@ func (ps *PollingService) PollOnce(ctx context.Context) (result PollingResult) {
 	}
 
 	// The next poll covers everything changed since this one started searching.
-	ps.pollingState.lastPollTime = window.Now
+	// If Slack rejected any alert, keep the window open instead, so the next
+	// poll sees those tickets again and retries (alerts that did go out are
+	// de-duplicated). After failedSendRetryWindow it moves on regardless, so a
+	// channel that keeps failing can't make every poll re-read hours of tickets.
+	if result.FailedSends > 0 && window.Now.Sub(window.Since) < failedSendRetryWindow {
+		log.Printf("%d Slack alert(s) failed; the next poll will retry them", result.FailedSends)
+	} else {
+		if result.FailedSends > 0 {
+			log.Printf("%d Slack alert(s) failed and are past the %s retry window; giving up on them", result.FailedSends, failedSendRetryWindow)
+		}
+		ps.pollingState.lastPollTime = window.Now
+	}
 
 	return result
 }
@@ -206,6 +218,10 @@ func recordSLABreaches(ctx context.Context, database db.Database, slaData map[in
 		}
 	}
 }
+
+// failedSendRetryWindow is how long alerts that Slack rejected keep being
+// retried by re-polling their window.
+const failedSendRetryWindow = time.Hour
 
 // slaDataMaxAge is how old the last poll's SLA data may be for a daily summary
 // to reuse it instead of running the full SLA search again.

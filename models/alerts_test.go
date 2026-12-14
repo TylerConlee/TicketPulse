@@ -1121,13 +1121,15 @@ func TestHasAlertLogSince(t *testing.T) {
 	sent := Now().Add(-10 * time.Minute)
 	require.NoError(t, CreateAlertLog(ctx, database, AlertLog{UserID: int64(user.ID), TicketID: 5, Tag: "t", AlertType: "ticket_update", Timestamp: DBTime(sent)}))
 
-	ok, err := HasAlertLogSince(ctx, database, int64(user.ID), 5, "ticket_update", sent.Add(-time.Minute))
+	ok, err := HasAlertLogSince(ctx, database, int64(user.ID), 5, "t", "ticket_update", sent.Add(-time.Minute))
 	require.NoError(t, err)
 	assert.True(t, ok, "alert sent after the comment")
-	ok, _ = HasAlertLogSince(ctx, database, int64(user.ID), 5, "ticket_update", sent.Add(time.Minute))
+	ok, _ = HasAlertLogSince(ctx, database, int64(user.ID), 5, "t", "ticket_update", sent.Add(time.Minute))
 	assert.False(t, ok, "a newer comment needs a new alert")
-	ok, _ = HasAlertLogSince(ctx, database, int64(user.ID), 5, "new_ticket", time.Time{})
+	ok, _ = HasAlertLogSince(ctx, database, int64(user.ID), 5, "t", "new_ticket", time.Time{})
 	assert.False(t, ok)
+	ok, _ = HasAlertLogSince(ctx, database, int64(user.ID), 5, "other-tag", "ticket_update", time.Time{})
+	assert.False(t, ok, "another rule of the same person has not alerted yet")
 }
 
 func TestClearExpiredSLAAlertCache_FollowsMaxBreachAge(t *testing.T) {

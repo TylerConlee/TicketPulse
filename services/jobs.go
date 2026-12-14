@@ -14,6 +14,8 @@ const (
 	minuteJobEvery   = time.Minute
 	tagCacheEvery    = 6 * time.Hour
 	cleanupEvery     = 6 * time.Hour
+
+	slackChannelsEvery = 30 * time.Minute
 )
 
 // RegisterJobs adds the Zendesk polling job.
@@ -79,6 +81,17 @@ func (s *CSService) RegisterJobs(r *jobs.Runner) {
 			}
 			return nil
 		},
+	})
+}
+
+// RegisterJobs adds the Slack channel-list refresh.
+func (s *SlackService) RegisterJobs(r *jobs.Runner) {
+	r.Register(&jobs.Job{
+		Name:        "slack-channels",
+		Title:       "Slack channel list",
+		Description: "Refreshes the channels offered when choosing where alerts go.",
+		Every:       slackChannelsEvery,
+		Run:         s.RefreshChannels,
 	})
 }
 

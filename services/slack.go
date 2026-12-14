@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/TylerConlee/TicketPulse/db"
@@ -22,12 +23,13 @@ import (
 
 type SlackService struct {
 	client        *slack.Client
-	socketMode    *socketmode.Client
 	ready         bool
 	sseServer     *middlewares.SSEServer
 	DB            db.Database
-	channels      []slack.Channel
 	ZendeskClient *ZendeskClient
+
+	channelsMu sync.RWMutex
+	channels   []slack.Channel
 }
 
 // SlackMessage represents a Slack Block Kit message payload.
@@ -79,38 +81,58 @@ func NewSlackService(db db.Database, sseServer *middlewares.SSEServer) (*SlackSe
 		slack.OptionAppLevelToken(appToken),
 	)
 	broadcastStatusUpdates(sseServer, "slack", "connected", "")
-	socketMode := socketmode.New(client, socketmode.OptionDebug(slackDebug))
 
+	svc := &SlackService{
+		client:    client,
+		ready:     true,
+		sseServer: sseServer,
+		DB:        db,
+	}
+	channels, err := svc.fetchChannels(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	svc.channels = channels
+	return svc, nil
+}
+
+// fetchChannels lists every public and private channel the bot can see.
+func (s *SlackService) fetchChannels(ctx context.Context) ([]slack.Channel, error) {
 	params := &slack.GetConversationsParameters{
 		ExcludeArchived: true,
 		Types:           []string{"public_channel", "private_channel"},
-		Limit:           100,
+		Limit:           200,
 	}
-
-	var allChannels []slack.Channel
+	var all []slack.Channel
 	for {
-		channels, nextCursor, err := client.GetConversations(params)
+		channels, nextCursor, err := s.client.GetConversationsContext(ctx, params)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get Slack conversations: %w", err)
 		}
-
-		allChannels = append(allChannels, channels...)
-
+		all = append(all, channels...)
 		if nextCursor == "" {
-			break
+			return all, nil
 		}
-
 		params.Cursor = nextCursor
-		time.Sleep(1 * time.Second)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(time.Second): // conversations.list is a Tier 2 method
+		}
 	}
-	return &SlackService{
-		client:     client,
-		socketMode: socketMode,
-		ready:      true,
-		sseServer:  sseServer,
-		DB:         db,
-		channels:   allChannels,
-	}, nil
+}
+
+// RefreshChannels re-reads the channel list so channels created or joined
+// after startup show up in the alert and account settings.
+func (s *SlackService) RefreshChannels(ctx context.Context) error {
+	channels, err := s.fetchChannels(ctx)
+	if err != nil {
+		return err
+	}
+	s.channelsMu.Lock()
+	s.channels = channels
+	s.channelsMu.Unlock()
+	return nil
 }
 
 // IsReady checks if the Slack service is ready
@@ -119,86 +141,96 @@ func (s *SlackService) IsReady() bool {
 }
 
 func (s *SlackService) GetConversations() ([]slack.Channel, error) {
-	return s.channels, nil
+	s.channelsMu.RLock()
+	defer s.channelsMu.RUnlock()
+	return append([]slack.Channel(nil), s.channels...), nil
 }
 
-func (s *SlackService) SendAlert(channelID, message string) error {
-	attachment := slack.Attachment{
-		Text:       "This ticket needs attention",
-		CallbackID: "ticket_alert",
-		Blocks: slack.Blocks{
-			BlockSet: []slack.Block{
-				slack.NewSectionBlock(slack.NewTextBlockObject("mrkdwn", message, false, false), nil, nil),
-				slack.NewActionBlock("acknowledge_block", slack.NewButtonBlockElement("acknowledge", "acknowledge", slack.NewTextBlockObject("plain_text", "Acknowledge", false, false))),
-			},
-		},
-	}
-
-	_, _, err := s.client.PostMessage(
-		channelID,
-		slack.MsgOptionAttachments(attachment),
-	)
-	if err != nil {
-		return fmt.Errorf("failed to send message: %w", err)
-	}
-	return nil
-}
-
+// StartSocketMode keeps a Socket Mode connection running until ctx ends. If the
+// connection exits (network loss, revoked token), it reconnects with backoff
+// using a fresh client, so Acknowledge buttons keep working.
 func (s *SlackService) StartSocketMode(ctx context.Context) {
+	backoff := 5 * time.Second
+	for ctx.Err() == nil {
+		started := time.Now()
+		s.runSocketMode(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if time.Since(started) > 10*time.Minute {
+			backoff = 5 * time.Second // it was healthy for a while
+		}
+		log.Printf("Socket mode: connection ended; reconnecting in %s", backoff)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+		if backoff < 5*time.Minute {
+			backoff *= 2
+		}
+	}
+}
+
+func (s *SlackService) runSocketMode(ctx context.Context) {
+	slackDebug := os.Getenv("SLACK_DEBUG") == "true"
+	sm := socketmode.New(s.client, socketmode.OptionDebug(slackDebug))
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	done := make(chan struct{})
 	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				log.Printf("PANIC in socket mode event handler: %v", r)
-			}
-		}()
+		defer close(done)
 		for {
 			select {
-			case <-ctx.Done():
-				log.Println("Slack socket mode event handler stopped (context cancelled)")
+			case <-runCtx.Done():
 				return
-			case evt, ok := <-s.socketMode.Events:
+			case evt, ok := <-sm.Events:
 				if !ok {
 					return
 				}
-				log.Printf("Socket mode event: type=%s dataType=%T", evt.Type, evt.Data)
-				switch evt.Type {
-				case socketmode.EventTypeInteractive:
-					log.Printf("Socket mode: received interactive event")
-					callback, ok := evt.Data.(slack.InteractionCallback)
-					if !ok {
-						log.Printf("Socket mode: interactive event data is not InteractionCallback, acking anyway")
-						s.socketMode.Ack(*evt.Request)
-						continue
-					}
-					log.Printf("Socket mode: acknowledging request %s", evt.Request.EnvelopeID)
-					s.socketMode.Ack(*evt.Request)
-
-					if callback.Type == slack.InteractionTypeBlockActions {
-						if len(callback.ActionCallback.BlockActions) > 0 {
-							action := callback.ActionCallback.BlockActions[0]
-							log.Printf("Socket mode: block action received: actionID=%s value=%s", action.ActionID, action.Value)
-							if action.ActionID == "acknowledge" {
-								go s.HandleAcknowledge(&callback)
-							}
-						}
-					}
-				default:
-					log.Printf("Socket mode: received event type: %s", evt.Type)
-				}
+				s.handleSocketEvent(sm, &evt)
 			}
 		}
 	}()
 
-	go func() {
-		<-ctx.Done()
-		log.Println("Shutting down Slack socket mode...")
-	}()
-
-	log.Printf("Socket mode: calling Run() - will block until disconnected")
-	if err := s.socketMode.RunContext(ctx); err != nil {
+	if err := sm.RunContext(runCtx); err != nil && ctx.Err() == nil {
 		log.Printf("Socket mode: RunContext exited with error: %v", err)
-	} else {
-		log.Printf("Socket mode: RunContext exited cleanly")
+	}
+	cancel()
+	<-done
+}
+
+// handleSocketEvent handles one Socket Mode event. A panic is contained to the
+// event, so one bad payload can't stop later button clicks from being handled.
+func (s *SlackService) handleSocketEvent(sm *socketmode.Client, evt *socketmode.Event) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("PANIC in socket mode event handler: %v", r)
+		}
+	}()
+	logging.Debug(logging.AreaSlack, "Socket mode event: type=%s dataType=%T", evt.Type, evt.Data)
+	if evt.Type != socketmode.EventTypeInteractive {
+		return
+	}
+	if evt.Request != nil {
+		sm.Ack(*evt.Request)
+	}
+	callback, ok := evt.Data.(slack.InteractionCallback)
+	if !ok || callback.Type != slack.InteractionTypeBlockActions || len(callback.ActionCallback.BlockActions) == 0 {
+		return
+	}
+	action := callback.ActionCallback.BlockActions[0]
+	logging.Debug(logging.AreaSlack, "Socket mode: block action actionID=%s value=%s", action.ActionID, action.Value)
+	if action.ActionID == "acknowledge" {
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					log.Printf("PANIC in acknowledge handler: %v", r)
+				}
+			}()
+			s.HandleAcknowledge(&callback)
+		}()
 	}
 }
 
@@ -292,16 +324,6 @@ func (s *SlackService) HandleAcknowledge(callback *slack.InteractionCallback) {
 			log.Printf("HandleAcknowledge: failed to record acknowledgment for ticket %d: %v", ticketID, err)
 		}
 	}
-}
-
-// SendSlackMessage creates a temporary ZendeskClient for backward compatibility.
-// Prefer SendSlackMessageWithClient when a ZendeskClient is already available.
-func (s *SlackService) SendSlackMessage(channelID, alertType, slaLabel string, ticket *zendesk.Ticket, slaInfo *SLAInfo, alertTag string, color string) error {
-	zc, err := NewZendeskClient(s.DB)
-	if err != nil {
-		return fmt.Errorf("failed to create Zendesk client: %v", err)
-	}
-	return s.SendSlackMessageWithClient(channelID, alertType, slaLabel, ticket, slaInfo, alertTag, color, zc)
 }
 
 // SendSlackMessageWithClient sends a Slack alert, reusing the provided ZendeskClient

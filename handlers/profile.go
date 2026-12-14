@@ -78,7 +78,7 @@ func (h *AppHandler) ProfileHandler(w http.ResponseWriter, r *http.Request, slac
 	if r.Method == "POST" && r.URL.Path == "/profile/update-work-day-settings" {
 		startTimeStr := r.FormValue("work_day_start_time")
 		endTimeStr := r.FormValue("work_day_end_time")
-		timezone := r.FormValue("timezone")
+		timezone := validTimezone(r.FormValue("timezone"))
 		workDaysJSON := r.FormValue("work_days") // JSON array of day names
 
 		startTime, err := time.Parse("15:04", startTimeStr)
@@ -167,6 +167,9 @@ func (h *AppHandler) ProfileHandler(w http.ResponseWriter, r *http.Request, slac
 	}
 	data["User"] = user
 	data["SummaryTime"] = summaryTime
+	profileTZ := h.displayLocation(&user).String()
+	data["ProfileTimezone"] = profileTZ
+	data["Timezones"] = timezoneOptions(profileTZ)
 
 	// Render the template
 	t := template.Must(template.ParseFiles("templates/layout.html", "templates/profile.html"))

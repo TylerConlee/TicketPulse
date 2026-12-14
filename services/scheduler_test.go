@@ -33,7 +33,7 @@ func TestGetAlertStatsForUser_NoData(t *testing.T) {
 	defer func() { _ = database.Close() }()
 
 	service := NewDashboardService(database)
-	stats, err := service.GetAlertStatsForUser(1)
+	stats, err := service.GetAlertStatsForUser(1, time.UTC)
 	assert.NoError(t, err)
 	assert.Empty(t, stats)
 }
@@ -46,13 +46,13 @@ func TestGetAlertStatsForUser_WithData(t *testing.T) {
 	user, _ := models.GetUserByEmail(database, "test@example.com")
 
 	ctx := context.Background()
-	ts := time.Now().Format("2006-01-02 15:04:05")
+	ts := models.DBTime(models.Now())
 	require.NoError(t, models.CreateAlertLog(ctx, database, models.AlertLog{UserID: int64(user.ID), TicketID: 100, Tag: "urgent", AlertType: "new_ticket", Timestamp: ts}))
 	require.NoError(t, models.CreateAlertLog(ctx, database, models.AlertLog{UserID: int64(user.ID), TicketID: 101, Tag: "urgent", AlertType: "new_ticket", Timestamp: ts}))
 	require.NoError(t, models.CreateAlertLog(ctx, database, models.AlertLog{UserID: int64(user.ID), TicketID: 102, Tag: "billing", AlertType: "sla_reply", Timestamp: ts}))
 
 	service := NewDashboardService(database)
-	stats, err := service.GetAlertStatsForUser(user.ID)
+	stats, err := service.GetAlertStatsForUser(user.ID, time.UTC)
 	assert.NoError(t, err)
 	assert.NotEmpty(t, stats)
 }

@@ -290,7 +290,7 @@ func TestGetAlertHistoryStats_Empty(t *testing.T) {
 	user, err := GetUserByEmail(database, "test@example.com")
 	require.NoError(t, err)
 
-	stats, err := GetAlertHistoryStats(database, user.ID)
+	stats, err := GetAlertHistoryStats(database, user.ID, time.UTC)
 	assert.NoError(t, err)
 	assert.Equal(t, 0, stats.TotalAlerts)
 	assert.Equal(t, 0, stats.AlertsToday)
@@ -308,8 +308,8 @@ func TestGetAlertHistoryStats_WithData(t *testing.T) {
 	require.NoError(t, err)
 
 	ctx := context.Background()
-	today := time.Now().Format("2006-01-02") + " 10:00:00"
-	yesterday := time.Now().Add(-24*time.Hour).Format("2006-01-02") + " 10:00:00"
+	today := Now().Format("2006-01-02") + " 10:00:00"
+	yesterday := Now().Add(-24*time.Hour).Format("2006-01-02") + " 10:00:00"
 
 	err = CreateAlertLog(ctx, database, AlertLog{UserID: int64(user.ID), TicketID: 100, Tag: "urgent", AlertType: "new_ticket", Timestamp: today})
 	require.NoError(t, err)
@@ -318,7 +318,7 @@ func TestGetAlertHistoryStats_WithData(t *testing.T) {
 	err = CreateAlertLog(ctx, database, AlertLog{UserID: int64(user.ID), TicketID: 102, Tag: "billing", AlertType: "new_ticket", Timestamp: yesterday})
 	require.NoError(t, err)
 
-	stats, err := GetAlertHistoryStats(database, user.ID)
+	stats, err := GetAlertHistoryStats(database, user.ID, time.UTC)
 	assert.NoError(t, err)
 	assert.Equal(t, 3, stats.TotalAlerts)
 	assert.Equal(t, 2, stats.AlertsToday)
@@ -345,17 +345,17 @@ func TestGetAlertHistoryStats_IsolatedPerUser(t *testing.T) {
 	require.NoError(t, err)
 
 	ctx := context.Background()
-	ts := time.Now().Format("2006-01-02") + " 12:00:00"
+	ts := Now().Format("2006-01-02") + " 12:00:00"
 
 	err = CreateAlertLog(ctx, database, AlertLog{UserID: int64(user1.ID), TicketID: 100, Tag: "urgent", AlertType: "new_ticket", Timestamp: ts})
 	require.NoError(t, err)
 	err = CreateAlertLog(ctx, database, AlertLog{UserID: int64(user2.ID), TicketID: 200, Tag: "billing", AlertType: "sla_reply", Timestamp: ts})
 	require.NoError(t, err)
 
-	stats1, _ := GetAlertHistoryStats(database, user1.ID)
+	stats1, _ := GetAlertHistoryStats(database, user1.ID, time.UTC)
 	assert.Equal(t, 1, stats1.TotalAlerts)
 
-	stats2, _ := GetAlertHistoryStats(database, user2.ID)
+	stats2, _ := GetAlertHistoryStats(database, user2.ID, time.UTC)
 	assert.Equal(t, 1, stats2.TotalAlerts)
 }
 
@@ -387,7 +387,7 @@ func TestGetAlertHistoryPaginated_WithData(t *testing.T) {
 
 	ctx := context.Background()
 	for i := 0; i < 5; i++ {
-		ts := time.Now().Add(time.Duration(-i) * time.Hour).Format("2006-01-02 15:04:05")
+		ts := Now().Add(time.Duration(-i) * time.Hour).Format("2006-01-02 15:04:05")
 		err = CreateAlertLog(ctx, database, AlertLog{
 			UserID:    int64(user.ID),
 			TicketID:  int64(100 + i),
@@ -415,7 +415,7 @@ func TestGetAlertHistoryPaginated_Pagination(t *testing.T) {
 
 	ctx := context.Background()
 	for i := 0; i < 10; i++ {
-		ts := time.Now().Add(time.Duration(-i) * time.Hour).Format("2006-01-02 15:04:05")
+		ts := Now().Add(time.Duration(-i) * time.Hour).Format("2006-01-02 15:04:05")
 		err = CreateAlertLog(ctx, database, AlertLog{
 			UserID:    int64(user.ID),
 			TicketID:  int64(100 + i),
@@ -868,7 +868,7 @@ func TestGetDailyAlertSummary_Empty(t *testing.T) {
 	defer func() { _ = database.Close() }()
 
 	ctx := context.Background()
-	summary, err := GetDailyAlertSummary(ctx, database, "2025-06-15")
+	summary, err := GetDailyAlertSummary(ctx, database, "2025-06-15", time.UTC)
 	assert.NoError(t, err)
 	require.NotNil(t, summary)
 	assert.Equal(t, 0, summary.TotalAlerts)
@@ -900,7 +900,7 @@ func TestGetDailyAlertSummary_WithAlertData(t *testing.T) {
 	err = CreateAlertLog(ctx, database, AlertLog{UserID: int64(user.ID), TicketID: 100, Tag: "billing", AlertType: "new_ticket", Timestamp: date + " 12:00:00"})
 	require.NoError(t, err)
 
-	summary, err := GetDailyAlertSummary(ctx, database, date)
+	summary, err := GetDailyAlertSummary(ctx, database, date, time.UTC)
 	assert.NoError(t, err)
 	require.NotNil(t, summary)
 	assert.Equal(t, 3, summary.TotalAlerts)
@@ -939,8 +939,8 @@ func TestGetDailyAlertSummary_WithSkippedAlerts(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	date := time.Now().Format("2006-01-02")
-	summary, err := GetDailyAlertSummary(ctx, database, date)
+	date := Now().Format("2006-01-02")
+	summary, err := GetDailyAlertSummary(ctx, database, date, time.UTC)
 	assert.NoError(t, err)
 	require.NotNil(t, summary)
 	assert.Len(t, summary.Skipped, 2)
@@ -965,7 +965,7 @@ func TestGetDailyAlertSummary_PreviousDayTrend(t *testing.T) {
 	err = CreateAlertLog(ctx, database, AlertLog{UserID: int64(user.ID), TicketID: 200, Tag: "billing", AlertType: "sla_reply", Timestamp: "2025-06-15 10:00:00"})
 	require.NoError(t, err)
 
-	summary, err := GetDailyAlertSummary(ctx, database, "2025-06-15")
+	summary, err := GetDailyAlertSummary(ctx, database, "2025-06-15", time.UTC)
 	assert.NoError(t, err)
 	require.NotNil(t, summary)
 	assert.Equal(t, 1, summary.TotalAlerts)
@@ -1045,4 +1045,74 @@ func TestGetAlertHistoryPaginated_OrderedByTimestampDesc(t *testing.T) {
 	assert.Contains(t, logs[0].Timestamp, "2025-01-03")
 	assert.Contains(t, logs[1].Timestamp, "2025-01-02")
 	assert.Contains(t, logs[2].Timestamp, "2025-01-01")
+}
+
+// --- Timezone tests ---
+
+func TestGetDailyAlertSummary_UsesDisplayTimezoneDay(t *testing.T) {
+	database := setupTestDB(t)
+	defer func() { _ = database.Close() }()
+	require.NoError(t, CreateUser(database, "tz@example.com", "TZ", AdminRole, false))
+	user, err := GetUserByEmail(database, "tz@example.com")
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	// 23:30 on Dec 14 in Los Angeles is 07:30 on Dec 15 in UTC.
+	require.NoError(t, CreateAlertLog(ctx, database, AlertLog{UserID: int64(user.ID), TicketID: 1, Tag: "a", AlertType: "new_ticket", Timestamp: "2026-12-15 07:30:00"}))
+	// 00:30 on Dec 14 in Los Angeles.
+	require.NoError(t, CreateAlertLog(ctx, database, AlertLog{UserID: int64(user.ID), TicketID: 2, Tag: "a", AlertType: "new_ticket", Timestamp: "2026-12-14 08:30:00"}))
+	// 23:30 on Dec 13 in Los Angeles: belongs to the previous day.
+	require.NoError(t, CreateAlertLog(ctx, database, AlertLog{UserID: int64(user.ID), TicketID: 3, Tag: "a", AlertType: "new_ticket", Timestamp: "2026-12-14 07:30:00"}))
+
+	la, err := time.LoadLocation("America/Los_Angeles")
+	require.NoError(t, err)
+	summary, err := GetDailyAlertSummary(ctx, database, "2026-12-14", la)
+	require.NoError(t, err)
+	assert.Equal(t, 2, summary.TotalAlerts)
+	assert.Equal(t, 1, summary.PreviousDay)
+
+	utc, err := GetDailyAlertSummary(ctx, database, "2026-12-14", time.UTC)
+	require.NoError(t, err)
+	assert.Equal(t, 2, utc.TotalAlerts) // tickets 2 and 3
+}
+
+func TestDailyAckTimeIsIndependentOfServerZone(t *testing.T) {
+	database := setupTestDB(t)
+	defer func() { _ = database.Close() }()
+	require.NoError(t, CreateUser(database, "ack@example.com", "Ack", AdminRole, false))
+	user, err := GetUserByEmail(database, "ack@example.com")
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	alertAt := Now().Add(-10 * time.Minute)
+	require.NoError(t, CreateAlertLog(ctx, database, AlertLog{UserID: int64(user.ID), TicketID: 7, Tag: "a", AlertType: "new_ticket", Timestamp: DBTime(alertAt)}))
+	var alertID int64
+	require.NoError(t, database.QueryRow(`SELECT id FROM alert_logs WHERE ticket_id = 7`).Scan(&alertID))
+	_, err = database.Exec(`INSERT INTO acknowledgment_logs (alert_log_id, ticket_id, slack_user_id, slack_user_name, acknowledged_at) VALUES (?, 7, 'U1', 'Ack', ?)`,
+		alertID, DBTime(alertAt.Add(5*time.Minute)))
+	require.NoError(t, err)
+
+	summary, err := GetDailyAlertSummary(ctx, database, alertAt.Format("2006-01-02"), time.UTC)
+	require.NoError(t, err)
+	assert.Equal(t, 1, summary.Acknowledgments.TotalAcknowledged)
+	assert.InDelta(t, 300, summary.Acknowledgments.AvgAckSeconds, 1)
+}
+
+func TestAlertsTodayUsesViewerTimezone(t *testing.T) {
+	database := setupTestDB(t)
+	defer func() { _ = database.Close() }()
+	require.NoError(t, CreateUser(database, "today@example.com", "Today", AdminRole, false))
+	user, err := GetUserByEmail(database, "today@example.com")
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	tokyo, err := time.LoadLocation("Asia/Tokyo")
+	require.NoError(t, err)
+	startOfTokyoDay := time.Date(Now().In(tokyo).Year(), Now().In(tokyo).Month(), Now().In(tokyo).Day(), 0, 0, 0, 0, tokyo)
+	require.NoError(t, CreateAlertLog(ctx, database, AlertLog{UserID: int64(user.ID), TicketID: 1, Tag: "a", AlertType: "new_ticket", Timestamp: DBTime(startOfTokyoDay.Add(time.Minute))}))
+	require.NoError(t, CreateAlertLog(ctx, database, AlertLog{UserID: int64(user.ID), TicketID: 2, Tag: "a", AlertType: "new_ticket", Timestamp: DBTime(startOfTokyoDay.Add(-time.Minute))}))
+
+	stats, err := GetAlertHistoryStats(database, user.ID, tokyo)
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.AlertsToday)
 }

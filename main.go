@@ -17,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata" // zone data for timezone settings; the runtime image has none
 
 	"github.com/TylerConlee/TicketPulse/db"
 	"github.com/TylerConlee/TicketPulse/handlers"

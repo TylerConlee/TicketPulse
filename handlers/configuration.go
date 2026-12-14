@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/TylerConlee/TicketPulse/models"
 	"github.com/TylerConlee/TicketPulse/services"
@@ -68,6 +69,8 @@ func (h *AppHandler) ConfigurationHandler(w http.ResponseWriter, r *http.Request
 		return
 	}
 	data["Configs"] = maskedConfigs
+	data["Timezones"] = timezoneOptions(services.DisplayTimezoneName(func(k string) (string, error) { return configs[k], nil }))
+	data["DisplayTimezone"] = services.DisplayTimezoneName(func(k string) (string, error) { return configs[k], nil })
 	data["ZendeskLoginRedirect"] = zendeskLoginRedirectURL()
 	slaCfg := services.LoadSLAThresholdConfig(func(k string) (string, error) { return configs[k], nil })
 	data["SLATiers"] = services.FormatTierList(slaCfg.TierMinutes)
@@ -94,7 +97,7 @@ func (h *AppHandler) saveConfigurationSettings(r *http.Request) error {
 		"daily_alert_log_channel_id":   r.FormValue("daily_alert_log_channel_id"),
 		"daily_alert_log_channel_name": r.FormValue("daily_alert_log_channel_name"),
 		"daily_alert_log_time":         r.FormValue("daily_alert_log_time"),
-		"daily_alert_log_timezone":     r.FormValue("daily_alert_log_timezone"),
+		services.CfgDisplayTimezone:    validTimezone(r.FormValue(services.CfgDisplayTimezone)),
 		CfgZendeskLoginAutoProvision:   lastFormValue(r, CfgZendeskLoginAutoProvision),
 	}
 
@@ -146,4 +149,28 @@ func (h *AppHandler) saveSLAThresholds(r *http.Request) error {
 	}
 	services.SetActiveSLAThresholds(cfg.Resolve())
 	return nil
+}
+
+// timezoneOptions returns the picker's zones, adding current if it's a valid
+// zone that isn't in the common list (for example one set before this list existed).
+func timezoneOptions(current string) []services.TimezoneOption {
+	opts := services.CommonTimezones
+	for _, o := range opts {
+		if o.Name == current {
+			return opts
+		}
+	}
+	if current == "" {
+		return opts
+	}
+	return append([]services.TimezoneOption{{Name: current, Label: current}}, opts...)
+}
+
+// validTimezone returns tz if it names a real zone, otherwise "UTC".
+func validTimezone(tz string) string {
+	tz = strings.TrimSpace(tz)
+	if _, err := time.LoadLocation(tz); err != nil || tz == "" {
+		return "UTC"
+	}
+	return tz
 }

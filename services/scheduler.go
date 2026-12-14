@@ -228,11 +228,7 @@ func (s *SchedulerService) checkAndSendDailyAlertLog(ctx context.Context) error 
 		return nil
 	}
 
-	tz, err := s.configCache.Get("daily_alert_log_timezone")
-	if err != nil || tz == "" {
-		tz = "UTC"
-	}
-
+	tz := DisplayTimezoneName(s.configCache.Get)
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
 		log.Printf("Invalid daily alert log timezone %q: %v", tz, err)

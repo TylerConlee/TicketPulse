@@ -1,9 +1,11 @@
 package services
 
 import (
-	"log"
+	"sort"
+	"time"
 
 	"github.com/TylerConlee/TicketPulse/db"
+	"github.com/TylerConlee/TicketPulse/models"
 )
 
 type DashboardService struct {
@@ -21,27 +23,48 @@ type AlertStats struct {
 	AlertCount int    `db:"alert_count"`
 }
 
-func (ds *DashboardService) GetAlertStatsForUser(userID int) ([]AlertStats, error) {
-	log.Println("Getting alert stats for user", userID)
-	query := `
-		SELECT 
-			DATE(timestamp) AS date, 
-			alert_type, 
-			tag, 
-			COUNT(*) AS alert_count
-		FROM 
-			alert_logs
-		WHERE 
-			user_id = ?
-			AND timestamp >= DATE('now', '-14 days')
-		GROUP BY 
-			DATE(timestamp), alert_type, tag
-		ORDER BY 
-			DATE(timestamp) ASC;
-	`
+// GetAlertStatsForUser returns daily alert counts by type and tag for the last
+// 14 days, with days counted in loc. Stored timestamps are UTC, so rows are
+// bucketed here rather than with SQLite's DATE(), which only knows UTC.
+func (ds *DashboardService) GetAlertStatsForUser(userID int, loc *time.Location) ([]AlertStats, error) {
+	if loc == nil {
+		loc = time.UTC
+	}
+	nowLocal := models.Now().In(loc)
+	firstDay := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, -14)
 
-	var stats []AlertStats
-	err := ds.db.Select(&stats, query, userID)
-	log.Println("Got alert stats for user", stats, err)
-	return stats, err
+	var rows []struct {
+		Timestamp string `db:"timestamp"`
+		AlertType string `db:"alert_type"`
+		Tag       string `db:"tag"`
+	}
+	if err := ds.db.Select(&rows,
+		`SELECT timestamp, alert_type, tag FROM alert_logs WHERE user_id = ? AND timestamp >= ?`,
+		userID, models.DBTime(firstDay)); err != nil {
+		return nil, err
+	}
+
+	type key struct{ date, alertType, tag string }
+	counts := map[key]int{}
+	for i := range rows {
+		t, err := models.ParseDBTime(rows[i].Timestamp)
+		if err != nil {
+			continue
+		}
+		counts[key{t.In(loc).Format("2006-01-02"), rows[i].AlertType, rows[i].Tag}]++
+	}
+	stats := make([]AlertStats, 0, len(counts))
+	for k, n := range counts {
+		stats = append(stats, AlertStats{Date: k.date, AlertType: k.alertType, Tag: k.tag, AlertCount: n})
+	}
+	sort.Slice(stats, func(i, j int) bool {
+		if stats[i].Date != stats[j].Date {
+			return stats[i].Date < stats[j].Date
+		}
+		if stats[i].AlertType != stats[j].AlertType {
+			return stats[i].AlertType < stats[j].AlertType
+		}
+		return stats[i].Tag < stats[j].Tag
+	})
+	return stats, nil
 }

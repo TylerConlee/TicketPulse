@@ -4,6 +4,7 @@ import (
 	"errors"
 	"html/template"
 	"net/http"
+	"time"
 
 	"github.com/TylerConlee/TicketPulse/db"
 	"github.com/TylerConlee/TicketPulse/middlewares"
@@ -84,4 +85,15 @@ func (h *AppHandler) getCommonData(r *http.Request, title string) (map[string]in
 	}
 
 	return data, nil
+}
+
+// displayLocation is where times are shown for the signed-in person: their
+// profile timezone if set, otherwise the app-wide display timezone.
+func (h *AppHandler) displayLocation(user *models.User) *time.Location {
+	get := func(key string) (string, error) { return models.GetConfiguration(h.DB, key) }
+	tz := ""
+	if user != nil && user.Timezone.Valid {
+		tz = user.Timezone.String
+	}
+	return services.DisplayLocation(get, tz)
 }

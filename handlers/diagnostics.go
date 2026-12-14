@@ -42,6 +42,15 @@ func (h *AppHandler) DiagnosticsHandler(w http.ResponseWriter, r *http.Request, 
 	leaders, _ := models.GetAcknowledgmentLeaders(h.DB, 30)
 	volume, _ := models.GetAlertVolumeByType(h.DB, 7)
 
+	viewer := h.getCurrentUser(r)
+	loc := h.displayLocation(&viewer)
+	for i := range skipped {
+		skipped[i].CreatedAt = models.FormatInZone(skipped[i].CreatedAt, loc)
+	}
+	for i := range acks {
+		acks[i].AcknowledgedAt = models.FormatInZone(acks[i].AcknowledgedAt, loc)
+	}
+
 	data["Zendesk"] = map[string]interface{}{
 		"Subdomain":   zd.Subdomain,
 		"Mode":        zd.Mode,

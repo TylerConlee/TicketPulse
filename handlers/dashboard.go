@@ -28,7 +28,8 @@ func (h *AppHandler) DashboardHandler(w http.ResponseWriter, r *http.Request, da
 	var stats []services.AlertStats
 	if dashboardService != nil {
 		var err error
-		stats, err = dashboardService.GetAlertStatsForUser(userID)
+		viewer := h.getCurrentUser(r)
+		stats, err = dashboardService.GetAlertStatsForUser(userID, h.displayLocation(&viewer))
 		if err != nil {
 			log.Println("Error getting alert stats:", err)
 			http.Error(w, "Failed to get alert stats", http.StatusInternalServerError)

@@ -120,5 +120,8 @@ func runMigrations(db *sql.DB) error {
 		return err
 	}
 
-	return goose.Up(db, "migrations")
+	if err := goose.Up(db, "migrations"); err != nil {
+		return err
+	}
+	return runDataMigrations(db)
 }

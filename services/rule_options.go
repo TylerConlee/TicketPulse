@@ -6,9 +6,10 @@ import (
 	"net/url"
 	"sort"
 	"strconv"
-	"time"
 
 	"github.com/nukosuke/go-zendesk/zendesk"
+
+	"github.com/TylerConlee/TicketPulse/models"
 )
 
 // NamedID is an id/name pair for pickers.
@@ -110,7 +111,7 @@ func (zc *ZendeskClient) PreviewRule(ctx context.Context, tag string, conds *Rul
 	if days <= 0 {
 		days = 7
 	}
-	query := fmt.Sprintf("type:ticket updated>%s", time.Now().AddDate(0, 0, -days).Format("2006-01-02"))
+	query := fmt.Sprintf("type:ticket updated>%s", models.Now().AddDate(0, 0, -days).Format("2006-01-02"))
 	if tag != AnyTag && tag != "" {
 		query += " tags:" + strconv.Quote(tag)
 	}

@@ -28,11 +28,7 @@ func sendDailyAlertLog(ctx context.Context, database db.Database, slackService *
 		return fmt.Errorf("daily alert log channel not configured")
 	}
 
-	tz, err := configCache.Get("daily_alert_log_timezone")
-	if err != nil || tz == "" {
-		tz = "UTC"
-	}
-	loc, err := time.LoadLocation(tz)
+	loc, err := time.LoadLocation(DisplayTimezoneName(configCache.Get))
 	if err != nil {
 		loc = time.UTC
 	}
@@ -49,7 +45,7 @@ func sendDailyAlertLog(ctx context.Context, database db.Database, slackService *
 
 	zendeskSubdomain, _ := configCache.Get("zendesk_subdomain")
 
-	summary, err := models.GetDailyAlertSummary(ctx, database, dateStr)
+	summary, err := models.GetDailyAlertSummary(ctx, database, dateStr, loc)
 	if err != nil {
 		return fmt.Errorf("failed to get daily alert summary: %w", err)
 	}

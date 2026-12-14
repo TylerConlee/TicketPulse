@@ -9,9 +9,11 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/TylerConlee/TicketPulse/db"
+	"github.com/TylerConlee/TicketPulse/integrations"
 	"github.com/TylerConlee/TicketPulse/logging"
 	"github.com/TylerConlee/TicketPulse/middlewares"
 	"github.com/TylerConlee/TicketPulse/models"
@@ -28,6 +30,11 @@ type SlackService struct {
 	DB            db.Database
 	channels      []slack.Channel
 	ZendeskClient *ZendeskClient
+
+	socketMu        sync.Mutex
+	socketConnected bool
+	socketDetail    string
+	socketChangedAt time.Time
 }
 
 // SlackMessage represents a Slack Block Kit message payload.
@@ -77,6 +84,7 @@ func NewSlackService(db db.Database, sseServer *middlewares.SSEServer) (*SlackSe
 		botToken,
 		slack.OptionDebug(slackDebug),
 		slack.OptionAppLevelToken(appToken),
+		slack.OptionHTTPClient(slackHTTPClient()),
 	)
 	broadcastStatusUpdates(sseServer, "slack", "connected", "")
 	socketMode := socketmode.New(client, socketmode.OptionDebug(slackDebug))
@@ -182,6 +190,15 @@ func (s *SlackService) StartSocketMode(ctx context.Context) {
 							}
 						}
 					}
+				case socketmode.EventTypeConnected:
+					integrations.Default.RecordCall(SlackIntegrationID, nil)
+					s.setSocketState(true, "")
+				case socketmode.EventTypeConnectionError, socketmode.EventTypeInvalidAuth, socketmode.EventTypeIncomingError, socketmode.EventTypeErrorBadMessage:
+					msg := fmt.Sprintf("Socket Mode %s: %v", evt.Type, evt.Data)
+					integrations.Default.RecordCall(SlackIntegrationID, errors.New(msg))
+					s.setSocketState(false, msg)
+				case socketmode.EventTypeDisconnect:
+					s.setSocketState(false, "disconnected; reconnecting")
 				default:
 					log.Printf("Socket mode: received event type: %s", evt.Type)
 				}

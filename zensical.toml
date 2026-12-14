@@ -22,6 +22,7 @@ nav = [
     { "First-run setup" = "getting-started/first-run.md" },
   ] },
   { "Connect your tools" = [
+    { "Integrations page" = "setup/integrations.md" },
     { "Zendesk" = "setup/zendesk.md" },
     { "Slack" = "setup/slack.md" },
     { "Sign-in" = "setup/sign-in.md" },

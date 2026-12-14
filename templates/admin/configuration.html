@@ -61,9 +61,9 @@
 
   <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
     <!-- Slack Configuration -->
-    <div class="bg-white rounded-xl border border-gray-200 shadow-sm">
+    <div id="slack-config" class="bg-white rounded-xl border border-gray-200 shadow-sm">
       <div class="px-6 py-4 border-b border-gray-100">
-        <h3 class="text-sm font-semibold text-gray-900">Slack Configuration</h3>
+        <div class="flex items-center justify-between gap-4"><h3 class="text-sm font-semibold text-gray-900">Slack Configuration</h3><a href="https://tylerconlee.github.io/TicketPulse/setup/slack/" target="_blank" rel="noopener" class="text-xs font-medium text-brand-600 hover:text-brand-700">Setup guide</a></div>
       </div>
       <div class="p-6 space-y-4">
         <div>
@@ -100,7 +100,7 @@
     <!-- Zendesk Configuration -->
     <div class="bg-white rounded-xl border border-gray-200 shadow-sm">
       <div class="px-6 py-4 border-b border-gray-100">
-        <h3 class="text-sm font-semibold text-gray-900">Zendesk Configuration</h3>
+        <div class="flex items-center justify-between gap-4"><h3 class="text-sm font-semibold text-gray-900">Zendesk Configuration</h3><a href="https://tylerconlee.github.io/TicketPulse/setup/zendesk/" target="_blank" rel="noopener" class="text-xs font-medium text-brand-600 hover:text-brand-700">Setup guide</a></div>
       </div>
       <div class="p-6" id="zendesk-config">
         {{template "zendesk_auth_fields" .}}

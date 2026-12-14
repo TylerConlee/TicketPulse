@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TylerConlee/TicketPulse/integrations"
 	"github.com/TylerConlee/TicketPulse/jobs"
 	"github.com/TylerConlee/TicketPulse/models"
 	"github.com/TylerConlee/TicketPulse/services"
@@ -203,4 +204,40 @@ func TestTemplates_BoardAndAlerts(t *testing.T) {
 	require.Contains(t, buf.String(), "Any tag")
 	require.Contains(t, buf.String(), "Priority: urgent")
 	require.Contains(t, buf.String(), "Preview on last 7 days")
+}
+
+func TestTemplates_Integrations(t *testing.T) {
+	chdirRepoRoot(t)
+	d := baseData("Integrations")
+	failed := &integrations.CallStatus{Calls: 3, Failures: 1, LastSuccess: time.Now().Add(-time.Hour),
+		LastError: "chat.postMessage: invalid_auth", LastErrorAt: time.Now()}
+	d["Integrations"] = []*integrationView{
+		{ID: "zendesk", Name: "Zendesk", Required: true, Configured: true,
+			Capabilities: []string{"Read tickets"}, Writes: []string{"Assigns the ticket and adds an internal note."},
+			Calls:       &integrations.CallStatus{Calls: 10, LastSuccess: time.Now()},
+			LastTest:    &integrations.TestResult{At: time.Now(), OK: true, Detail: "Connected to acme"},
+			SettingsURL: "/admin/configuration#zendesk-config", GuideURL: services.DocsBaseURL + "setup/zendesk/"},
+		{ID: "slack", Name: "Slack", Required: true, Configured: true, Calls: failed,
+			HasLive: true, Live: "Socket Mode connection_error", SettingsURL: "/admin/configuration#slack-config"},
+		{ID: "hubspot", Name: "HubSpot", Configured: false, Calls: &integrations.CallStatus{}, SettingsURL: "/admin/hubspot"},
+	}
+	out := renderPage(t, "templates/admin/integrations.html", d)
+	require.Contains(t, out, "Assigns the ticket and adds an internal note.")
+	require.Contains(t, out, "Test passed")
+	require.Contains(t, out, "chat.postMessage: invalid_auth")
+	require.Contains(t, out, ">Problem</span>")
+	require.Contains(t, out, ">Not connected</span>")
+	require.Contains(t, out, "Nothing. Read only.")
+	require.Contains(t, out, `action="/admin/integrations/zendesk/test"`)
+}
+
+func TestIntegrationViewStatus(t *testing.T) {
+	v := &integrationView{Configured: true, Calls: &integrations.CallStatus{}}
+	require.Equal(t, "waiting", v.Status())
+	v.Calls = &integrations.CallStatus{Calls: 1, LastSuccess: time.Now()}
+	require.Equal(t, "ok", v.Status())
+	v.LastTest = &integrations.TestResult{At: time.Now().Add(time.Second), OK: false}
+	require.Equal(t, "error", v.Status(), "a failed test newer than the last good call")
+	v.Configured = false
+	require.Equal(t, "not_configured", v.Status())
 }

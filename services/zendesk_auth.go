@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/TylerConlee/TicketPulse/integrations"
 	"github.com/TylerConlee/TicketPulse/logging"
 )
 
@@ -394,7 +395,10 @@ func newZendeskHTTPClient(base *http.Client, auth ZendeskAuthenticator) *http.Cl
 	if timeout == 0 {
 		timeout = 60 * time.Second
 	}
-	return &http.Client{Transport: &zendeskAuthTransport{base: rt, auth: auth}, Timeout: timeout}
+	// Outermost: record each request's final outcome (after any token
+	// refresh) for the Integrations page.
+	transport := integrations.RecordingTransport(integrations.Default, ZendeskIntegrationID, &zendeskAuthTransport{base: rt, auth: auth})
+	return &http.Client{Transport: transport, Timeout: timeout}
 }
 
 func (t *zendeskAuthTransport) RoundTrip(req *http.Request) (*http.Response, error) {

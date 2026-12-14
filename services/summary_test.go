@@ -1,61 +1,51 @@
 package services
 
 import (
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/nukosuke/go-zendesk/zendesk"
+	"github.com/slack-go/slack"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-func TestCalculatePreviousWorkDayEnd(t *testing.T) {
-	tests := []struct {
-		name         string
-		workDayStart time.Time
-		workDayEnd   time.Time
-		timezone     string
-		expectError  bool
-	}{
-		{
-			name:         "Valid timezone - UTC",
-			workDayStart: time.Date(2000, 1, 1, 9, 0, 0, 0, time.UTC),
-			workDayEnd:   time.Date(2000, 1, 1, 17, 0, 0, 0, time.UTC),
-			timezone:     "UTC",
-			expectError:  false,
-		},
-		{
-			name:         "Valid timezone - America/New_York",
-			workDayStart: time.Date(2000, 1, 1, 9, 0, 0, 0, time.UTC),
-			workDayEnd:   time.Date(2000, 1, 1, 17, 0, 0, 0, time.UTC),
-			timezone:     "America/New_York",
-			expectError:  false,
-		},
-		{
-			name:         "Valid timezone - Europe/London",
-			workDayStart: time.Date(2000, 1, 1, 9, 0, 0, 0, time.UTC),
-			workDayEnd:   time.Date(2000, 1, 1, 17, 0, 0, 0, time.UTC),
-			timezone:     "Europe/London",
-			expectError:  false,
-		},
-		{
-			name:         "Invalid timezone",
-			workDayStart: time.Date(2000, 1, 1, 9, 0, 0, 0, time.UTC),
-			workDayEnd:   time.Date(2000, 1, 1, 17, 0, 0, 0, time.UTC),
-			timezone:     "Invalid/Timezone",
-			expectError:  true,
-		},
+func TestPreviousWorkDayEnd(t *testing.T) {
+	la, err := time.LoadLocation("America/Los_Angeles")
+	require.NoError(t, err)
+	opts := SummaryOptions{
+		Timezone:     "America/Los_Angeles",
+		WorkDayStart: time.Date(2000, 1, 1, 9, 0, 0, 0, time.UTC),
+		WorkDayEnd:   time.Date(2000, 1, 1, 17, 0, 0, 0, time.UTC),
 	}
+	at := func(y int, m time.Month, d, h, min int) time.Time { return time.Date(y, m, d, h, min, 0, 0, la) }
 
+	tests := []struct {
+		name     string
+		now      time.Time
+		workDays string
+		want     time.Time
+	}{
+		// Dec 14 2026 is a Monday.
+		{"Tuesday morning -> Monday 17:00", at(2026, 12, 15, 8, 0), "", at(2026, 12, 14, 17, 0)},
+		{"Tuesday mid-day -> Monday 17:00 (was: start of today)", at(2026, 12, 15, 11, 0), "", at(2026, 12, 14, 17, 0)},
+		{"Tuesday evening -> Tuesday 17:00", at(2026, 12, 15, 18, 0), "", at(2026, 12, 15, 17, 0)},
+		{"Monday morning skips the weekend -> Friday 17:00", at(2026, 12, 14, 8, 0), "", at(2026, 12, 11, 17, 0)},
+		{"custom work days: Sunday morning -> Thursday", at(2026, 12, 13, 8, 0), `["Monday","Tuesday","Wednesday","Thursday"]`, at(2026, 12, 10, 17, 0)},
+	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := calculatePreviousWorkDayEnd(tt.workDayStart, tt.workDayEnd, tt.timezone)
-			if tt.expectError {
-				assert.Error(t, err)
-			} else {
-				assert.NoError(t, err)
-			}
+			o := opts
+			o.WorkDays = tt.workDays
+			got, err := previousWorkDayEnd(tt.now, o)
+			require.NoError(t, err)
+			assert.True(t, got.Equal(tt.want), "got %s, want %s", got, tt.want)
 		})
 	}
+
+	_, err = previousWorkDayEnd(time.Now(), SummaryOptions{Timezone: "Invalid/Timezone"})
+	assert.Error(t, err)
 }
 
 func TestFilterTicketsByTags(t *testing.T) {
@@ -113,63 +103,6 @@ func TestFilterTicketsByTags(t *testing.T) {
 			} else {
 				assert.ElementsMatch(t, tt.expectedIDs, resultIDs)
 			}
-		})
-	}
-}
-
-func TestFilterUnreadTickets(t *testing.T) {
-	// Create tickets with different Via sources
-	// Note: The Via struct in zendesk.Ticket has an anonymous Source struct
-	ticket1 := zendesk.Ticket{ID: 1}
-	ticket1.Via = &zendesk.Via{Channel: "email"}
-	ticket1.Via.Source.From = map[string]interface{}{"address": "customer@example.com"}
-
-	ticket2 := zendesk.Ticket{ID: 2}
-	ticket2.Via = &zendesk.Via{Channel: "email"}
-	ticket2.Via.Source.From = map[string]interface{}{"address": "agent@example.com"}
-
-	ticket3 := zendesk.Ticket{ID: 3}
-	ticket3.Via = &zendesk.Via{Channel: "email"}
-	ticket3.Via.Source.From = map[string]interface{}{"address": "customer@example.com"}
-
-	ticket4 := zendesk.Ticket{ID: 4}
-	ticket4.Via = &zendesk.Via{Channel: "email"}
-	ticket4.Via.Source.From = map[string]interface{}{} // No address
-
-	tickets := []zendesk.Ticket{ticket1, ticket2, ticket3, ticket4}
-
-	tests := []struct {
-		name        string
-		userEmail   string
-		expectedIDs []int64
-	}{
-		{
-			name:        "Filter out agent's own tickets",
-			userEmail:   "agent@example.com",
-			expectedIDs: []int64{1, 3, 4},
-		},
-		{
-			name:        "Filter out customer tickets",
-			userEmail:   "customer@example.com",
-			expectedIDs: []int64{2, 4},
-		},
-		{
-			name:        "No matching emails - keep all",
-			userEmail:   "other@example.com",
-			expectedIDs: []int64{1, 2, 3, 4},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := filterUnreadTickets(tickets, tt.userEmail)
-
-			var resultIDs []int64
-			for _, ticket := range result {
-				resultIDs = append(resultIDs, ticket.ID)
-			}
-
-			assert.ElementsMatch(t, tt.expectedIDs, resultIDs)
 		})
 	}
 }
@@ -282,43 +215,47 @@ func TestSummaryFilterConstants(t *testing.T) {
 
 func TestCompileSummaryMessage(t *testing.T) {
 	now := time.Now()
-
-	tests := []struct {
-		name           string
-		userName       string
-		unreadTickets  []zendesk.Ticket
-		openTicketsSLA []zendesk.Ticket
-		csatRatings    []SatisfactionRating
-		since          time.Time
-		expectContains []string
-	}{
-		{
-			name:           "Basic summary with tickets",
-			userName:       "Test User",
-			unreadTickets:  []zendesk.Ticket{{ID: 1, Subject: "Test Ticket"}},
-			openTicketsSLA: []zendesk.Ticket{{ID: 2, Subject: "SLA Ticket"}},
-			csatRatings:    []SatisfactionRating{},
-			since:          now.Add(-24 * time.Hour),
-			expectContains: []string{"Test User", "1"},
-		},
-		{
-			name:           "Empty summary",
-			userName:       "Empty User",
-			unreadTickets:  []zendesk.Ticket{},
-			openTicketsSLA: []zendesk.Ticket{},
-			csatRatings:    []SatisfactionRating{},
-			since:          now.Add(-24 * time.Hour),
-			expectContains: []string{"Empty User"},
-		},
+	sum := &DailySummary{
+		AgentName:     "Test User",
+		Since:         now.Add(-24 * time.Hour),
+		Updated:       []zendesk.Ticket{{ID: 1, Subject: "Test Ticket"}, {ID: 2, Subject: "SLA Ticket"}},
+		AwaitingReply: []zendesk.Ticket{{ID: 1, Subject: "Test Ticket"}},
+		WithActiveSLA: []zendesk.Ticket{{ID: 2, Subject: "SLA Ticket"}},
+		SLAData: map[int64]SLAInfo{2: {PolicyMetrics: []SLAPolicyMetric{
+			{Metric: "first_reply_time", Stage: "active", BreachAt: now.Add(90 * time.Minute)},
+		}}},
+		CSAT: []SatisfactionRating{{Score: "good", TicketID: 9, Comment: "Thanks!"}},
+	}
+	out := compileSummaryMessage(sum)
+	for _, want := range []string{"Test User", "2 tickets were updated", "1 tickets are waiting on your reply", "#1 Test Ticket",
+		"first_reply_time: breaches in 1h 30m", "good on #9: Thanks!"} {
+		assert.Contains(t, out, want)
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := compileSummaryMessage(tt.userName, tt.unreadTickets, tt.openTicketsSLA, tt.csatRatings, tt.since)
+	empty := compileSummaryMessage(&DailySummary{AgentName: "Empty User", Since: now})
+	assert.Contains(t, empty, "No tickets are waiting on your reply")
+	assert.Contains(t, empty, "No new satisfaction ratings")
+}
 
-			for _, expected := range tt.expectContains {
-				assert.Contains(t, result, expected)
-			}
-		})
+// Slack rejects messages with more than 50 blocks; a busy agent's summary
+// must stay well under that however many tickets it covers.
+func TestSummaryBlocks_StayUnderSlackLimits(t *testing.T) {
+	now := time.Now()
+	sum := &DailySummary{AgentName: "Busy", Since: now.Add(-24 * time.Hour), Subdomain: "acme", SLAData: map[int64]SLAInfo{}}
+	for i := 0; i < 300; i++ {
+		tk := zendesk.Ticket{ID: int64(i + 1), Subject: strings.Repeat("Long <subject> & more ", 10)}
+		sum.Updated = append(sum.Updated, tk)
+		sum.AwaitingReply = append(sum.AwaitingReply, tk)
+		sum.WithActiveSLA = append(sum.WithActiveSLA, tk)
+		sum.SLAData[tk.ID] = SLAInfo{PolicyMetrics: []SLAPolicyMetric{{Metric: "next_reply_time", Stage: "active", BreachAt: now.Add(time.Hour)}}}
+		sum.CSAT = append(sum.CSAT, SatisfactionRating{Score: "bad", TicketID: tk.ID, Comment: strings.Repeat("slow ", 100)})
+	}
+	blocks := summaryBlocks(sum, now)
+	assert.LessOrEqual(t, len(blocks), 10)
+	for _, b := range blocks {
+		if sec, ok := b.(*slack.SectionBlock); ok {
+			assert.LessOrEqual(t, len(sec.Text.Text), 3000)
+			assert.NotContains(t, sec.Text.Text, "<subject>", "subjects must be escaped")
+		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/TylerConlee/TicketPulse/db"
@@ -109,7 +110,7 @@ func (ps *PollingService) PollOnce(ctx context.Context) (result PollingResult) {
 
 	g.Go(func() error {
 		var slaErr error
-		slaTickets, slaData, slaErr = zendeskClient.SearchTicketsWithActiveSLA()
+		slaTickets, slaData, slaErr = zendeskClient.SearchTicketsWithActiveSLA(gCtx)
 		if slaErr != nil {
 			return fmt.Errorf("failed to search SLA tickets: %w", slaErr)
 		}
@@ -117,9 +118,8 @@ func (ps *PollingService) PollOnce(ctx context.Context) (result PollingResult) {
 	})
 
 	g.Go(func() error {
-		_ = gCtx // captured for cancellation awareness
 		var updErr error
-		newUpdatedTickets, updErr = zendeskClient.SearchNewOrUpdatedTickets(window.from())
+		newUpdatedTickets, updErr = zendeskClient.SearchNewOrUpdatedTickets(gCtx, window.from())
 		if updErr != nil {
 			return fmt.Errorf("failed to search new/updated tickets: %w", updErr)
 		}
@@ -135,6 +135,7 @@ func (ps *PollingService) PollOnce(ctx context.Context) (result PollingResult) {
 		return result
 	}
 
+	setLatestSLAData(slaData, time.Now())
 	recordSLABreaches(ctx, ps.db, slaData, window.Now)
 	Board.Set(BuildBoard(ctx, ps.db, zendeskClient, slaTickets, slaData, window.Now))
 	if ps.sseServer != nil {
@@ -204,4 +205,30 @@ func recordSLABreaches(ctx context.Context, database db.Database, slaData map[in
 			}
 		}
 	}
+}
+
+// slaDataMaxAge is how old the last poll's SLA data may be for a daily summary
+// to reuse it instead of running the full SLA search again.
+const slaDataMaxAge = 10 * time.Minute
+
+var latestSLA struct {
+	sync.RWMutex
+	data map[int64]SLAInfo
+	at   time.Time
+}
+
+func setLatestSLAData(data map[int64]SLAInfo, at time.Time) {
+	latestSLA.Lock()
+	latestSLA.data, latestSLA.at = data, at
+	latestSLA.Unlock()
+}
+
+// LatestSLAData returns the most recent poll's SLA data if it is younger than maxAge.
+func LatestSLAData(maxAge time.Duration) (map[int64]SLAInfo, bool) {
+	latestSLA.RLock()
+	defer latestSLA.RUnlock()
+	if latestSLA.data == nil || time.Since(latestSLA.at) > maxAge {
+		return nil, false
+	}
+	return latestSLA.data, true
 }

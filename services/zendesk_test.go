@@ -305,37 +305,22 @@ func TestMetricTypeConstants(t *testing.T) {
 	assert.Equal(t, "resolution_time", MetricTypeResolution)
 }
 
-func TestGetSLALabel_WithSLAData(t *testing.T) {
+func TestGetSLALabel(t *testing.T) {
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
 	slaData := map[int64]SLAInfo{
 		100: {PolicyMetrics: []SLAPolicyMetric{
-			{Metric: "reply_time", Hours: 2, Minutes: 30},
+			{Metric: "full_resolution_time", Stage: "active", BreachAt: now.Add(26 * time.Hour)},
+			{Metric: "next_reply_time", Stage: "active", BreachAt: now.Add(2*time.Hour + 30*time.Minute)},
+			{Metric: "first_reply_time", Stage: "achieved", BreachAt: now.Add(-time.Hour)},
 		}},
+		101: {PolicyMetrics: []SLAPolicyMetric{{Metric: "next_reply_time", Stage: "active", BreachAt: now.Add(-45 * time.Minute)}}},
+		102: {PolicyMetrics: []SLAPolicyMetric{}},
 	}
-	ticket := zendesk.Ticket{}
-	ticket.ID = 100
-
-	label := GetSLALabel(&ticket, slaData)
-	assert.Equal(t, "reply_time - 2 hours 30 minutes remaining", label)
-}
-
-func TestGetSLALabel_NoSLAData(t *testing.T) {
-	slaData := map[int64]SLAInfo{}
-	ticket := zendesk.Ticket{}
-	ticket.ID = 999
-
-	label := GetSLALabel(&ticket, slaData)
-	assert.Equal(t, "No SLA", label)
-}
-
-func TestGetSLALabel_EmptyMetrics(t *testing.T) {
-	slaData := map[int64]SLAInfo{
-		100: {PolicyMetrics: []SLAPolicyMetric{}},
-	}
-	ticket := zendesk.Ticket{}
-	ticket.ID = 100
-
-	label := GetSLALabel(&ticket, slaData)
-	assert.Equal(t, "No SLA", label)
+	label := func(id int64) string { return GetSLALabel(&zendesk.Ticket{ID: id}, slaData, now) }
+	assert.Equal(t, "next_reply_time: breaches in 2h 30m", label(100), "most urgent active metric")
+	assert.Equal(t, "next_reply_time: breached 45m ago", label(101))
+	assert.Equal(t, "No active SLA", label(102))
+	assert.Equal(t, "No SLA", label(999))
 }
 
 func TestAssignTicket_Success(t *testing.T) {

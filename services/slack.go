@@ -239,7 +239,7 @@ func (s *SlackService) HandleAcknowledge(callback *slack.InteractionCallback) {
 			zendeskErrors = append(zendeskErrors, "could not resolve Slack user email")
 		} else {
 			// Look up the Zendesk user by email to get their Zendesk user ID
-			zdUser, err := s.ZendeskClient.GetUserByEmail(userInfo.Email)
+			zdUser, err := s.ZendeskClient.GetUserByEmail(context.Background(), userInfo.Email)
 			if err != nil {
 				log.Printf("HandleAcknowledge: failed to find Zendesk user for %s: %v", userInfo.Email, err)
 				zendeskErrors = append(zendeskErrors, "Zendesk user not found")
@@ -512,46 +512,104 @@ func broadcastStatusUpdates(sseServer *middlewares.SSEServer, service, status, e
 	sseServer.NotifyAll(string(message))
 }
 
-func sendSlackDM(slackService *SlackService, slackUserID string, unreadTickets []zendesk.Ticket, openTicketsWithSLA []zendesk.Ticket, csatRatings []SatisfactionRating, slaData map[int64]SLAInfo) error {
+// summaryListLimit caps how many tickets each summary section lists. Slack
+// allows at most 50 blocks per message and 3,000 characters per section.
+const summaryListLimit = 15
+
+func sendSlackDM(slackService *SlackService, slackUserID string, sum *DailySummary) error {
+	if slackService == nil || slackService.client == nil {
+		return errors.New("slack is not connected yet")
+	}
+	_, _, err := slackService.client.PostMessage(slackUserID, slack.MsgOptionBlocks(summaryBlocks(sum, time.Now())...),
+		slack.MsgOptionText("Your daily summary", false))
+	return err
+}
+
+// summaryBlocks renders a daily summary in a fixed number of blocks, however
+// many tickets it covers.
+func summaryBlocks(sum *DailySummary, now time.Time) []slack.Block {
+	section := func(text string) slack.Block {
+		return slack.NewSectionBlock(slack.NewTextBlockObject("mrkdwn", text, false, false), nil, nil)
+	}
+	link := func(t *zendesk.Ticket) string {
+		subject := slackEscape(t.Subject)
+		if len([]rune(subject)) > 80 {
+			subject = string([]rune(subject)[:79]) + "…"
+		}
+		if sum.Subdomain == "" {
+			return fmt.Sprintf("#%d %s", t.ID, subject)
+		}
+		return fmt.Sprintf("<https://%s.zendesk.com/agent/tickets/%d|#%d> %s", sum.Subdomain, t.ID, t.ID, subject)
+	}
+	list := func(title string, tickets []zendesk.Ticket, extra func(*zendesk.Ticket) string, note string) slack.Block {
+		var b strings.Builder
+		fmt.Fprintf(&b, "*%s (%d)*", title, len(tickets))
+		for i := range tickets {
+			if i == summaryListLimit {
+				fmt.Fprintf(&b, "\n…and %d more", len(tickets)-summaryListLimit)
+				break
+			}
+			b.WriteString("\n• " + link(&tickets[i]))
+			if extra != nil {
+				b.WriteString(" · " + extra(&tickets[i]))
+			}
+		}
+		if note != "" {
+			b.WriteString("\n_" + note + "_")
+		}
+		return section(b.String())
+	}
+
 	blocks := []slack.Block{
-		slack.NewSectionBlock(slack.NewTextBlockObject("mrkdwn", "*Your Daily Summary*", false, false), nil, nil),
+		slack.NewHeaderBlock(slack.NewTextBlockObject("plain_text", "Your daily summary", false, false)),
+		slack.NewContextBlock("", slack.NewTextBlockObject("mrkdwn",
+			fmt.Sprintf("%d tickets updated since %s", len(sum.Updated), slackDate(sum.Since)), false, false)),
 		slack.NewDividerBlock(),
 	}
 
-	// Add Unread Tickets Block
-	if len(unreadTickets) > 0 {
-		blocks = append(blocks, slack.NewSectionBlock(slack.NewTextBlockObject("mrkdwn", "*Unread Tickets*:", false, false), nil, nil))
-		for i := range unreadTickets {
-			ticket := &unreadTickets[i]
-			ticketInfo := fmt.Sprintf("• *%s* (ID: %d)\n", ticket.Subject, ticket.ID)
-			blocks = append(blocks, slack.NewSectionBlock(slack.NewTextBlockObject("mrkdwn", ticketInfo, false, false), nil, nil))
-		}
-		blocks = append(blocks, slack.NewDividerBlock())
+	note := ""
+	if sum.AwaitingCapped {
+		note = fmt.Sprintf("Checked the first %d updated tickets.", maxAwaitingChecks)
+	}
+	if len(sum.AwaitingReply) > 0 || note != "" {
+		blocks = append(blocks, list("Waiting on your reply", sum.AwaitingReply, nil, note))
+	} else {
+		blocks = append(blocks, section("*Waiting on your reply*\nNothing: the customer doesn't have the last word on any of your updated tickets."))
 	}
 
-	// Add Open Tickets with SLA Block
-	if len(openTicketsWithSLA) > 0 {
-		blocks = append(blocks, slack.NewSectionBlock(slack.NewTextBlockObject("mrkdwn", "*Open Tickets with Active SLAs*:", false, false), nil, nil))
-		for i := range openTicketsWithSLA {
-			ticket := &openTicketsWithSLA[i]
-			slaLabel := GetSLALabel(ticket, slaData)
-			ticketInfo := fmt.Sprintf("• *%s* (ID: %d) - SLA: %s\n", ticket.Subject, ticket.ID, slaLabel)
-			blocks = append(blocks, slack.NewSectionBlock(slack.NewTextBlockObject("mrkdwn", ticketInfo, false, false), nil, nil))
-		}
-		blocks = append(blocks, slack.NewDividerBlock())
+	if len(sum.WithActiveSLA) > 0 {
+		blocks = append(blocks, list("Active SLAs", sum.WithActiveSLA, func(t *zendesk.Ticket) string {
+			return GetSLALabel(t, sum.SLAData, now)
+		}, ""))
 	}
 
-	// Add CSAT Ratings Block
-	if len(csatRatings) > 0 {
-		blocks = append(blocks, slack.NewSectionBlock(slack.NewTextBlockObject("mrkdwn", "*CSAT Ratings*:", false, false), nil, nil))
-		for _, csat := range csatRatings {
-			ratingInfo := fmt.Sprintf("• *%s/5* - %s\n", csat.Score, csat.Comment)
-			blocks = append(blocks, slack.NewSectionBlock(slack.NewTextBlockObject("mrkdwn", ratingInfo, false, false), nil, nil))
+	if len(sum.CSAT) > 0 {
+		var b strings.Builder
+		fmt.Fprintf(&b, "*Satisfaction ratings (%d)*", len(sum.CSAT))
+		for i, r := range sum.CSAT {
+			if i == summaryListLimit {
+				fmt.Fprintf(&b, "\n…and %d more", len(sum.CSAT)-summaryListLimit)
+				break
+			}
+			icon := ":+1:"
+			if r.Score == "bad" {
+				icon = ":-1:"
+			}
+			comment := slackEscape(r.Comment)
+			if len([]rune(comment)) > 150 {
+				comment = string([]rune(comment)[:149]) + "…"
+			}
+			if comment == "" {
+				comment = "_no comment_"
+			}
+			fmt.Fprintf(&b, "\n%s #%d: %s", icon, r.TicketID, comment)
 		}
-		blocks = append(blocks, slack.NewDividerBlock())
+		blocks = append(blocks, section(b.String()))
 	}
+	return blocks
+}
 
-	// Send the message
-	_, _, err := slackService.client.PostMessage(slackUserID, slack.MsgOptionBlocks(blocks...))
-	return err
+// slackEscape escapes the characters Slack's mrkdwn treats as control syntax.
+func slackEscape(s string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
 }

@@ -1116,3 +1116,68 @@ func TestAlertsTodayUsesViewerTimezone(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.AlertsToday)
 }
+
+func TestCreateSkippedAlert_OneRowPerSkipPerDay(t *testing.T) {
+	database := setupTestDB(t)
+	defer func() { _ = database.Close() }()
+	require.NoError(t, CreateUser(database, "skip@example.com", "Skip", AdminRole, false))
+	user, err := GetUserByEmail(database, "skip@example.com")
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	entry := SkippedAlert{TicketID: 7, UserID: int64(user.ID), Tag: "vip", AlertType: "sla_reply", SkipReason: SkipReasonSLADuplicate, MetricType: "reply_time", Label: "BREACHED"}
+	for i := 0; i < 5; i++ { // five polls see the same skip
+		require.NoError(t, CreateSkippedAlert(ctx, database, &entry))
+	}
+	other := entry
+	other.Label = "Less than 1 hour remaining"
+	require.NoError(t, CreateSkippedAlert(ctx, database, &other))
+
+	var n int
+	require.NoError(t, database.QueryRow(`SELECT COUNT(*) FROM skipped_alerts`).Scan(&n))
+	assert.Equal(t, 2, n)
+}
+
+func TestHasAlertLogSince(t *testing.T) {
+	database := setupTestDB(t)
+	defer func() { _ = database.Close() }()
+	require.NoError(t, CreateUser(database, "dedup@example.com", "D", AdminRole, false))
+	user, err := GetUserByEmail(database, "dedup@example.com")
+	require.NoError(t, err)
+	ctx := context.Background()
+	sent := Now().Add(-10 * time.Minute)
+	require.NoError(t, CreateAlertLog(ctx, database, AlertLog{UserID: int64(user.ID), TicketID: 5, Tag: "t", AlertType: "ticket_update", Timestamp: DBTime(sent)}))
+
+	ok, err := HasAlertLogSince(ctx, database, int64(user.ID), 5, "ticket_update", sent.Add(-time.Minute))
+	require.NoError(t, err)
+	assert.True(t, ok, "alert sent after the comment")
+	ok, _ = HasAlertLogSince(ctx, database, int64(user.ID), 5, "ticket_update", sent.Add(time.Minute))
+	assert.False(t, ok, "a newer comment needs a new alert")
+	ok, _ = HasAlertLogSince(ctx, database, int64(user.ID), 5, "new_ticket", time.Time{})
+	assert.False(t, ok)
+}
+
+func TestClearExpiredSLAAlertCache_FollowsMaxBreachAge(t *testing.T) {
+	database := setupTestDB(t)
+	defer func() { _ = database.Close() }()
+	require.NoError(t, CreateUser(database, "exp@example.com", "E", AdminRole, false))
+	user, err := GetUserByEmail(database, "exp@example.com")
+	require.NoError(t, err)
+	ctx := context.Background()
+	add := func(ticket int64, breach time.Time) {
+		require.NoError(t, CreateSLAAlertCache(ctx, database, &SLAAlertCache{UserID: int64(user.ID), TicketID: ticket, AlertType: "sla_reply", MetricType: "reply_time", BreachAt: breach, Label: "BREACHED"}))
+	}
+	add(1, Now().Add(-4*24*time.Hour)) // breached 4 days ago
+	add(2, Now().Add(-30*time.Hour))   // breached 30 hours ago
+	add(3, Now().Add(2*time.Hour))     // still counting down
+
+	// Max breach age 72h: the 30-hour-old breach is still alerting, so its
+	// de-dup entry must survive (a fixed 24h expiry re-sent BREACHED daily).
+	require.NoError(t, ClearExpiredSLAAlertCache(ctx, database, 72*time.Hour))
+	_, err = GetSLAAlertCache(ctx, database, user.ID, 1, "sla_reply", "reply_time")
+	assert.Error(t, err, "4-day-old breach is past the max age")
+	_, err = GetSLAAlertCache(ctx, database, user.ID, 2, "sla_reply", "reply_time")
+	assert.NoError(t, err)
+	_, err = GetSLAAlertCache(ctx, database, user.ID, 3, "sla_reply", "reply_time")
+	assert.NoError(t, err)
+}

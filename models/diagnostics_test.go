@@ -19,8 +19,8 @@ func TestDiagnosticsQueries(t *testing.T) {
 	u, err := GetUserByEmail(database, "a@example.com")
 	require.NoError(t, err)
 
-	for i := 0; i < 3; i++ {
-		require.NoError(t, CreateSkippedAlert(ctx, database, &SkippedAlert{TicketID: 10, UserID: int64(u.ID), Tag: "vip", AlertType: "sla_reply", SkipReason: SkipReasonSLADuplicate}))
+	for i := 0; i < 3; i++ { // three tickets (repeats of one skip collapse to one row per day)
+		require.NoError(t, CreateSkippedAlert(ctx, database, &SkippedAlert{TicketID: int64(10 + 2*i), UserID: int64(u.ID), Tag: "vip", AlertType: "sla_reply", SkipReason: SkipReasonSLADuplicate}))
 	}
 	require.NoError(t, CreateSkippedAlert(ctx, database, &SkippedAlert{TicketID: 11, UserID: int64(u.ID), Tag: "vip", AlertType: "new_ticket", SkipReason: SkipReasonNewTicketOutsideWindow}))
 

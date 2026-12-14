@@ -197,10 +197,26 @@ function fetchSummaryNow() {
   modal.classList.add('flex');
   content.innerHTML = '<div class="flex items-center gap-2 text-gray-500"><svg class="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>Generating summary...</div>';
 
-  fetch("/profile/summary/now", { method: "GET", headers: { "Accept": "application/json" } })
+  const tokenInput = document.querySelector('input[name="gorilla.csrf.Token"]');
+  fetch("/profile/summary/now", {
+    method: "POST",
+    headers: { "Accept": "application/json", "X-CSRF-Token": tokenInput ? tokenInput.value : "" },
+    credentials: "same-origin"
+  })
     .then(r => r.json())
-    .then(data => { content.innerHTML = data.message ? '<pre class="whitespace-pre-wrap font-mono text-xs">' + data.message + '</pre>' : 'Failed to load summary.'; })
-    .catch(() => { content.innerHTML = 'An error occurred while loading the summary.'; });
+    .then(data => {
+      // Ticket subjects come from customers: render as text, never as HTML.
+      content.textContent = '';
+      if (data.message) {
+        const pre = document.createElement('pre');
+        pre.className = 'whitespace-pre-wrap font-mono text-xs';
+        pre.textContent = data.message;
+        content.appendChild(pre);
+      } else {
+        content.textContent = data.error || 'Failed to load summary.';
+      }
+    })
+    .catch(() => { content.textContent = 'An error occurred while loading the summary.'; });
 }
 
 function closeSummaryModal() {

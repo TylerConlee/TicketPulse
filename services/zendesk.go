@@ -102,11 +102,12 @@ type SLAInfo struct {
 
 // SatisfactionRating represents CSAT data from Zendesk.
 type SatisfactionRating struct {
-	ID        int64  `json:"id"`
-	Score     string `json:"score"`
-	Comment   string `json:"comment"`
-	CreatedAt string `json:"created_at"`
-	TicketID  int64  `json:"ticket_id"`
+	ID         int64  `json:"id"`
+	Score      string `json:"score"` // good, bad, offered, unoffered
+	Comment    string `json:"comment"`
+	CreatedAt  string `json:"created_at"`
+	TicketID   int64  `json:"ticket_id"`
+	AssigneeID int64  `json:"assignee_id"`
 }
 
 // User represents a Zendesk user.
@@ -919,15 +920,41 @@ func (zc *ZendeskClient) ListAllTags() ([]string, error) {
 	return allTags, nil
 }
 
-// GetSLALabel returns a formatted SLA label for a ticket
-func GetSLALabel(ticket *zendesk.Ticket, slaData map[int64]SLAInfo) string {
-	slaInfo, exists := slaData[ticket.ID]
-	if !exists || len(slaInfo.PolicyMetrics) == 0 {
+// GetSLALabel describes a ticket's most urgent active SLA metric relative to
+// now, for example "first_reply_time: breaches in 2h 10m".
+func GetSLALabel(ticket *zendesk.Ticket, slaData map[int64]SLAInfo, now time.Time) string {
+	info, ok := slaData[ticket.ID]
+	if !ok {
 		return "No SLA"
 	}
+	var best *SLAPolicyMetric
+	for i := range info.PolicyMetrics {
+		m := &info.PolicyMetrics[i]
+		if m.Stage == "active" && !m.BreachAt.IsZero() && (best == nil || m.BreachAt.Before(best.BreachAt)) {
+			best = m
+		}
+	}
+	if best == nil {
+		return "No active SLA"
+	}
+	left := best.BreachAt.Sub(now)
+	if left < 0 {
+		return fmt.Sprintf("%s: breached %s ago", best.Metric, shortDuration(-left))
+	}
+	return fmt.Sprintf("%s: breaches in %s", best.Metric, shortDuration(left))
+}
 
-	metric := slaInfo.PolicyMetrics[0]
-	return fmt.Sprintf("%s - %d hours %d minutes remaining", metric.Metric, metric.Hours, metric.Minutes)
+func shortDuration(d time.Duration) string {
+	d = d.Round(time.Minute)
+	h, m := int(d.Hours()), int(d.Minutes())%60
+	switch {
+	case h >= 48:
+		return fmt.Sprintf("%dd", h/24)
+	case h > 0:
+		return fmt.Sprintf("%dh %dm", h, m)
+	default:
+		return fmt.Sprintf("%dm", m)
+	}
 }
 
 // AssignTicket assigns a Zendesk ticket to the specified user.

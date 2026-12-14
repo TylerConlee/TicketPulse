@@ -430,7 +430,7 @@ func (app *App) setupProtectedRoutes(r *mux.Router, appHandler *handlers.AppHand
 	}).Methods("POST")
 	protected.HandleFunc("/profile/summary/now", func(w http.ResponseWriter, r *http.Request) {
 		appHandler.OnDemandSummaryHandler(w, r, app.SlackService)
-	}).Methods("GET")
+	}).Methods("POST")
 
 	protected.HandleFunc("/alerts", func(w http.ResponseWriter, r *http.Request) {
 		appHandler.AlertsPageHandler(w, r, app.SlackService)

@@ -151,12 +151,6 @@ func (s *SchedulerService) sendDailySummary(ctx context.Context, user *models.Us
 		}
 	}
 
-	// Prepare work day times
-	workDayStart := user.WorkDayStartTime.Time
-	workDayEnd := user.WorkDayEndTime.Time
-	timezone := user.Timezone.String
-
-	// Set default filter modes if not set
 	tagFilterMode := user.SummaryTagFilter
 	if tagFilterMode == "" {
 		tagFilterMode = TagFilterAllTags
@@ -166,8 +160,16 @@ func (s *SchedulerService) sendDailySummary(ctx context.Context, user *models.Us
 		ticketFilterMode = TicketFilterAssigned
 	}
 
-	// Generate and send summary
-	_, err = zc.GenerateDailySummary(user.Email, s.slackService, workDayStart, workDayEnd, timezone, tagFilterMode, ticketFilterMode, userTags)
+	_, err = zc.GenerateDailySummary(ctx, s.slackService, SummaryOptions{
+		UserEmail:        user.Email,
+		WorkDayStart:     user.WorkDayStartTime.Time,
+		WorkDayEnd:       user.WorkDayEndTime.Time,
+		Timezone:         user.Timezone.String,
+		WorkDays:         user.WorkDays,
+		TagFilterMode:    tagFilterMode,
+		TicketFilterMode: ticketFilterMode,
+		UserTags:         userTags,
+	})
 	if err != nil {
 		return fmt.Errorf("failed to generate daily summary: %w", err)
 	}

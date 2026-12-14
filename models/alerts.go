@@ -416,7 +416,8 @@ type SkippedAlert struct {
 }
 
 func CreateSkippedAlert(ctx context.Context, db db.Database, entry *SkippedAlert) error {
-	query := `INSERT INTO skipped_alerts (ticket_id, user_id, tag, alert_type, skip_reason, metric_type, label) VALUES (?, ?, ?, ?, ?, ?, ?)`
+	// OR IGNORE: one row per distinct skip per day (uq_skipped_alerts_daily).
+	query := `INSERT OR IGNORE INTO skipped_alerts (ticket_id, user_id, tag, alert_type, skip_reason, metric_type, label) VALUES (?, ?, ?, ?, ?, ?, ?)`
 	_, err := db.ExecContext(ctx, query, entry.TicketID, entry.UserID, entry.Tag, entry.AlertType, entry.SkipReason, entry.MetricType, entry.Label)
 	if err != nil {
 		return fmt.Errorf("failed to create skipped alert: %w", err)

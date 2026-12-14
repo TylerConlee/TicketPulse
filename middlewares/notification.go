@@ -10,6 +10,10 @@ type contextKey string
 
 const notificationKey contextKey = "notifications"
 
+// maxNotifications caps the in-memory notification history. Polling adds a few
+// entries every cycle, so an uncapped list grows for the life of the process.
+const maxNotifications = 50
+
 // Notification struct to hold categorized messages with severity
 type Notification struct {
 	Category string
@@ -22,23 +26,27 @@ var (
 	notificationsMutex  sync.Mutex
 )
 
-// AddGlobalNotification adds a notification to the global list and triggers SSE
+// AddGlobalNotification records a notification (keeping only the most recent
+// maxNotifications) and broadcasts it over SSE.
 func AddGlobalNotification(sseServer *SSEServer, category, message, severity string) {
-	notificationsMutex.Lock()
-	defer notificationsMutex.Unlock()
-
 	notification := Notification{
 		Category: category,
 		Message:  message,
 		Severity: severity,
 	}
 
+	notificationsMutex.Lock()
 	globalNotifications = append(globalNotifications, notification)
+	if over := len(globalNotifications) - maxNotifications; over > 0 {
+		trimmed := make([]Notification, maxNotifications)
+		copy(trimmed, globalNotifications[over:])
+		globalNotifications = trimmed
+	}
+	notificationsMutex.Unlock()
 
-	// Trigger SSE notification
+	// Broadcast outside the lock so a slow SSE client can never stall page loads.
 	if sseServer != nil {
-		sseMessage := formatNotificationMessage(notification)
-		sseServer.NotifyAll(sseMessage)
+		sseServer.NotifyAll(formatNotificationMessage(notification))
 	}
 }
 
@@ -50,15 +58,10 @@ func formatNotificationMessage(notification Notification) string {
 // NotificationMiddleware to attach notifications to the request context
 func NotificationMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-
-		notifications := []Notification{}
-
-		// Lock the mutex and add global notifications
 		notificationsMutex.Lock()
-		notifications = append(notifications, globalNotifications...)
+		notifications := append([]Notification(nil), globalNotifications...)
 		notificationsMutex.Unlock()
 
-		// Store the notifications in the request context
 		ctx := context.WithValue(r.Context(), notificationKey, notifications)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})

@@ -143,7 +143,7 @@ func (r *Runner) loop(ctx context.Context, e *entry) {
 		case <-e.trigger:
 			timer.Stop()
 		}
-		r.RunOnce(ctx, e.job.Name)
+		_ = r.RunOnce(ctx, e.job.Name) // the result is recorded in the job's status
 		wait = e.job.Every
 	}
 }

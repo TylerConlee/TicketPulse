@@ -102,8 +102,12 @@ func TestJobsNeverOverlap(t *testing.T) {
 
 func TestRegisterValidation(t *testing.T) {
 	r := NewRunner()
-	assert.Panics(t, func() { r.Register(&Job{Name: "", Every: time.Second, Run: func(context.Context) error { return nil }}) })
+	assert.Panics(t, func() {
+		r.Register(&Job{Name: "", Every: time.Second, Run: func(context.Context) error { return nil }})
+	})
 	assert.Panics(t, func() { r.Register(&Job{Name: "x", Run: func(context.Context) error { return nil }}) })
 	r.Register(&Job{Name: "x", Every: time.Second, Run: func(context.Context) error { return nil }})
-	assert.Panics(t, func() { r.Register(&Job{Name: "x", Every: time.Second, Run: func(context.Context) error { return nil }}) })
+	assert.Panics(t, func() {
+		r.Register(&Job{Name: "x", Every: time.Second, Run: func(context.Context) error { return nil }})
+	})
 }

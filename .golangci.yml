@@ -30,5 +30,5 @@ formatters:
     - gofmt
 
 issues:
-  max-issues-per-linter: 0
-  max-same-issues: 0
+  max-issues-per-linter: 50
+  max-same-issues: 5

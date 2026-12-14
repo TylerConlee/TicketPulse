@@ -1,0 +1,38 @@
+/* TicketPulse brand colors and wordmark type for the docs site. See BRAND.md. */
+@font-face {
+  font-family: "Space Grotesk";
+  font-weight: 700;
+  font-display: swap;
+  src: url("../assets/fonts/SpaceGrotesk-Bold.woff2") format("woff2");
+}
+
+:root > * {
+  --md-primary-fg-color:        #A21CAF;
+  --md-primary-fg-color--light: #F0ABFC;
+  --md-primary-fg-color--dark:  #701A75;
+  --md-accent-fg-color:         #C026D3;
+  --md-accent-fg-color--transparent: rgba(192, 38, 211, 0.1);
+  --md-typeset-a-color:         #A21CAF;
+}
+
+/* Dark scheme: lighter fuchsia so links and highlights keep their contrast. */
+[data-md-color-scheme="slate"] {
+  --md-primary-fg-color:        #E879F9;
+  --md-primary-fg-color--dark:  #A21CAF;
+  --md-accent-fg-color:         #F0ABFC;
+  --md-typeset-a-color:         #F0ABFC;
+}
+
+/* Site name in the header is set in the wordmark face. */
+.md-header__topic:first-child,
+.md-header__topic:first-child .md-ellipsis {
+  font-family: "Space Grotesk", var(--md-text-font-family), sans-serif;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.md-header__button.md-logo img,
+.md-header__button.md-logo svg {
+  height: 1.75rem;
+  width: auto;
+}

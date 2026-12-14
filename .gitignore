@@ -5,3 +5,6 @@ TicketPulse
 tmp/
 users.db-shm
 users.db-wal
+
+# Docs site build output
+/site/

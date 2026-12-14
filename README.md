@@ -1,8 +1,15 @@
-# TicketPulse
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="static/brand/logo-dark.svg">
+    <img src="static/brand/logo.svg" alt="TicketPulse" height="64">
+  </picture>
+</h1>
 
 TicketPulse is a Zendesk and Slack companion for support and customer success teams. It provides SLA alerting, rule-based notifications, a live SLA board, account health scoring, and configurable daily summaries, with a web UI for managing users, rules and settings.
 
 TicketPulse is company-agnostic: it works with any Zendesk account. Anything company-specific (which organization fields hold renewal dates or contract value, which tags mean "escalated", SLA alert tiers) is configured in the web UI.
+
+**Documentation:** <https://tylerconlee.github.io/TicketPulse/> covers deployment, connecting Zendesk and Slack, every feature, and configuration. The source is in [`docs/`](docs/); to preview it locally, run `pip install -r docs/requirements.txt` and then `zensical serve`.
 
 ## Features
 

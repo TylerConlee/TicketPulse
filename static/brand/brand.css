@@ -1,0 +1,8 @@
+/* TicketPulse wordmark face. Space Grotesk, SIL Open Font License (static/fonts/SpaceGrotesk/OFL.txt). */
+@font-face {
+  font-family: "Space Grotesk";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/static/fonts/SpaceGrotesk/SpaceGrotesk-Bold.woff2") format("woff2");
+}

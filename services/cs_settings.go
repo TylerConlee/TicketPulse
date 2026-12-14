@@ -8,11 +8,17 @@ import (
 // CfgCSSettings stores CustomerSuccessSettings as JSON in the configuration table.
 const CfgCSSettings = "cs_settings"
 
+// csSettingsVersion is the current CustomerSuccessSettings schema version.
+const csSettingsVersion = 1
+
 // CustomerSuccessSettings configures account health and alerts. Everything is
 // expressed in terms any Zendesk account has: organizations, their custom fields,
 // tickets, tags, CSAT and SLA policies. Company-specific meaning comes from which
 // organization fields the admin maps.
 type CustomerSuccessSettings struct {
+	// Version is the schema version the document was written with.
+	Version int `json:"version,omitempty"`
+
 	Enabled bool `json:"enabled"`
 
 	// Zendesk organization field keys (from /api/v2/organization_fields).
@@ -129,6 +135,7 @@ func (s *CustomerSuccessSettings) withDefaults() CustomerSuccessSettings {
 	if out.Weights == (HealthWeights{}) {
 		out.Weights = d.Weights
 	}
+	out.Version = csSettingsVersion
 	var tags []string
 	for _, t := range out.EscalationTags {
 		if t = strings.TrimSpace(strings.ToLower(t)); t != "" {

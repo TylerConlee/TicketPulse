@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -25,38 +26,6 @@ func NewSchedulerService(db db.Database, slackService *SlackService, configCache
 		db:           db,
 		slackService: slackService,
 		configCache:  configCache,
-	}
-}
-
-// StartScheduler starts the scheduler that checks for users who need daily summaries
-// and periodically refreshes the Zendesk tag cache.
-func (s *SchedulerService) StartScheduler(ctx context.Context) {
-	summaryTicker := time.NewTicker(1 * time.Minute)
-	defer summaryTicker.Stop()
-
-	tagCacheTicker := time.NewTicker(6 * time.Hour)
-	defer tagCacheTicker.Stop()
-
-	log.Println("Scheduler started (daily summaries + tag cache refresh)")
-
-	s.refreshTagCache()
-
-	for {
-		select {
-		case <-ctx.Done():
-			log.Println("Scheduler stopped")
-			return
-		case <-summaryTicker.C:
-			if err := s.checkAndSendSummaries(ctx); err != nil {
-				log.Printf("Error checking for daily summaries: %v", err)
-			}
-			if err := s.checkAndSendDailyAlertLog(ctx); err != nil {
-				log.Printf("Error checking for daily alert log: %v", err)
-			}
-		case <-tagCacheTicker.C:
-			s.refreshTagCache()
-			s.cleanupOldAlertData(ctx)
-		}
 	}
 }
 
@@ -261,34 +230,34 @@ func (s *SchedulerService) checkAndSendDailyAlertLog(ctx context.Context) error 
 	return sendDailyAlertLog(ctx, s.db, s.slackService, s.configCache)
 }
 
-func (s *SchedulerService) cleanupOldAlertData(ctx context.Context) {
+func (s *SchedulerService) cleanupOldAlertData(ctx context.Context) error {
 	const retentionDays = 30
+	var errs []error
 	if err := models.ClearOldSkippedAlerts(ctx, s.db, retentionDays); err != nil {
-		log.Printf("Failed to clean up old skipped alerts: %v", err)
+		errs = append(errs, fmt.Errorf("skipped alerts: %w", err))
 	}
 	if err := models.ClearOldAcknowledgmentLogs(ctx, s.db, retentionDays); err != nil {
-		log.Printf("Failed to clean up old acknowledgment logs: %v", err)
+		errs = append(errs, fmt.Errorf("acknowledgment logs: %w", err))
 	}
+	return errors.Join(errs...)
 }
 
 // refreshTagCache fetches all tags from Zendesk and stores them in the cache table.
-func (s *SchedulerService) refreshTagCache() {
+func (s *SchedulerService) refreshTagCache() error {
 	zc, err := NewZendeskClient(s.db)
 	if err != nil {
-		log.Printf("Tag cache refresh: failed to create Zendesk client: %v", err)
-		return
+		return fmt.Errorf("connecting to Zendesk: %w", err)
 	}
 
 	tags, err := zc.ListAllTags()
 	if err != nil {
-		log.Printf("Tag cache refresh: failed to list tags from Zendesk: %v", err)
-		return
+		return fmt.Errorf("listing tags from Zendesk: %w", err)
 	}
 
 	if err := models.ClearAndReplaceCachedTags(s.db, tags); err != nil {
-		log.Printf("Tag cache refresh: failed to store tags: %v", err)
-		return
+		return fmt.Errorf("storing tags: %w", err)
 	}
 
 	log.Printf("Tag cache refresh: cached %d tags from Zendesk", len(tags))
+	return nil
 }

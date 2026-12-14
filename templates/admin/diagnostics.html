@@ -58,6 +58,49 @@
     </div>
   </div>
 
+  <!-- Background jobs -->
+  <div id="jobs" class="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+    <div class="px-5 py-3 border-b border-gray-100 flex items-center justify-between gap-4">
+      <h3 class="text-sm font-semibold text-gray-900">Background jobs</h3>
+      {{if .JobQueued}}<p class="text-xs text-brand-700">Queued {{.JobQueued}} to run now. Refresh to see the result.</p>{{end}}
+    </div>
+    {{if .Jobs}}
+    <div class="overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead class="bg-gray-50 text-xs text-gray-500 uppercase tracking-wide whitespace-nowrap">
+        <tr><th class="text-left px-5 py-2 font-medium">Job</th><th class="text-left px-5 py-2 font-medium">Status</th><th class="text-left px-5 py-2 font-medium">Last run</th><th class="text-left px-5 py-2 font-medium">Next run</th><th class="text-left px-5 py-2 font-medium">Runs</th><th class="px-5 py-2"><span class="sr-only">Actions</span></th></tr>
+      </thead>
+      <tbody class="divide-y divide-gray-100">
+        {{range .Jobs}}
+        <tr class="align-top">
+          <td class="px-5 py-3"><p class="font-medium text-gray-900">{{.Title}}</p><p class="text-xs text-gray-500 mt-0.5">{{.Description}} Every {{dur .Every}}.</p></td>
+          <td class="px-5 py-3 whitespace-nowrap">
+            {{if not .Enabled}}<span class="px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-600">Off</span>
+            {{else if .Running}}<span class="px-2 py-0.5 rounded-full text-xs font-medium bg-brand-50 text-brand-700">Running</span>
+            {{else if eq .Runs 0}}<span class="px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-600">Waiting</span>
+            {{else if .Healthy}}<span class="px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-700">OK</span>
+            {{else}}<span class="px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-700">Failed</span>{{end}}
+            {{if and .LastError (not .Healthy)}}<p class="mt-2 max-w-xs text-xs text-red-700 font-mono break-words">{{.LastError}}</p>{{end}}
+          </td>
+          <td class="px-5 py-3 text-gray-700 whitespace-nowrap">{{ago .LastStart}}{{if .LastDuration}}<span class="text-gray-400"> · took {{dur .LastDuration}}</span>{{end}}</td>
+          <td class="px-5 py-3 text-gray-700 whitespace-nowrap">{{if .Running}}now{{else if or (not .Enabled) .NextRun.IsZero}}&mdash;{{else}}{{ago .NextRun}}{{end}}</td>
+          <td class="px-5 py-3 text-gray-700 whitespace-nowrap">{{.Runs}}{{if .Failures}} <span class="text-red-700">({{.Failures}} failed)</span>{{end}}</td>
+          <td class="px-5 py-3 text-right">
+            <form method="POST" action="/admin/diagnostics/jobs/{{.Name}}/run">
+              {{$.CSRFField}}
+              <button type="submit" class="whitespace-nowrap text-xs font-medium text-brand-600 hover:text-brand-700 disabled:text-gray-300" {{if or .Running (not .Enabled)}}disabled{{end}}>Run now</button>
+            </form>
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+    </div>
+    {{else}}
+    <p class="px-5 py-4 text-sm text-gray-500">Background jobs start once Zendesk and Slack are connected.</p>
+    {{end}}
+  </div>
+
   <!-- Volume + skip reasons -->
   <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
     <div class="bg-white rounded-xl border border-gray-200 shadow-sm">

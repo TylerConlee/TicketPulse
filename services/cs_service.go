@@ -82,23 +82,6 @@ func (s *CSService) settings() *CustomerSuccessSettings {
 	return LoadCustomerSuccessSettings(s.configCache.Get)
 }
 
-// Start runs the sync loop until ctx is cancelled.
-func (s *CSService) Start(ctx context.Context) {
-	for {
-		if s.settings().Enabled {
-			res := s.SyncOnce(ctx)
-			if res.Err != "" {
-				log.Printf("Customer Success sync error: %s", res.Err)
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(csSyncInterval):
-		}
-	}
-}
-
 // SyncOnce runs one full cycle: orgs (hourly), tickets, scoring, alerts, digest.
 func (s *CSService) SyncOnce(ctx context.Context) (res CSSyncResult) {
 	now := s.clock.Now()

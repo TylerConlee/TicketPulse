@@ -162,28 +162,6 @@ func (ps *PollingService) PollOnce(ctx context.Context) (result PollingResult) {
 }
 
 // StartPolling runs the polling loop. This is the entry point for production use.
-func (ps *PollingService) StartPolling(ctx context.Context) {
-	if ps.sseServer != nil {
-		broadcastStatusUpdates(ps.sseServer, "zendesk", "connected", "")
-	}
-
-	pollInterval := 5 * time.Minute
-
-	for {
-		result := ps.PollOnce(ctx)
-		if result.Error != nil {
-			log.Printf("Polling error: %v", result.Error)
-		}
-
-		select {
-		case <-ctx.Done():
-			log.Println("Polling stopped (context cancelled)")
-			return
-		case <-time.After(pollInterval):
-		}
-	}
-}
-
 // GetLastPollTime returns the last poll time for testing.
 func (ps *PollingService) GetLastPollTime() time.Time {
 	return ps.pollingState.lastPollTime

@@ -553,34 +553,6 @@ func TestGetFirstUserID_WithUsers(t *testing.T) {
 
 // --- GetAllTagAlertsPaginated Tests ---
 
-func TestGetAllTagAlertsPaginated(t *testing.T) {
-	database := setupTestDB(t)
-	defer func() { _ = database.Close() }()
-
-	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
-	require.NoError(t, err)
-	user, err := GetUserByEmail(database, "test@example.com")
-	require.NoError(t, err)
-
-	for i := 0; i < 5; i++ {
-		err = CreateTagAlert(database, user.ID, fmt.Sprintf("tag%d", i), "C111", "general", "new_ticket")
-		require.NoError(t, err)
-	}
-
-	page1, err := GetAllTagAlertsPaginated(database, 2, 0)
-	assert.NoError(t, err)
-	assert.Len(t, page1, 2)
-	assert.NotEmpty(t, page1[0].User.Name)
-
-	page2, err := GetAllTagAlertsPaginated(database, 2, 2)
-	assert.NoError(t, err)
-	assert.Len(t, page2, 2)
-
-	page3, err := GetAllTagAlertsPaginated(database, 10, 4)
-	assert.NoError(t, err)
-	assert.Len(t, page3, 1)
-}
-
 // --- GetTagAlertByID Tests ---
 
 func TestGetTagAlertByID(t *testing.T) {

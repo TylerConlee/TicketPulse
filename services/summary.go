@@ -254,7 +254,7 @@ type DailySummary struct {
 
 // GenerateDailySummary builds an agent's daily summary and sends it as a Slack
 // DM. It returns the plain-text version.
-func (zc *ZendeskClient) GenerateDailySummary(ctx context.Context, slackService *SlackService, opts SummaryOptions) (string, error) {
+func (zc *ZendeskClient) GenerateDailySummary(ctx context.Context, slackService *SlackService, opts *SummaryOptions) (string, error) {
 	zendeskUser, err := zc.GetUserByEmail(ctx, opts.UserEmail)
 	if err != nil {
 		return "", fmt.Errorf("failed to get Zendesk user by email: %w", err)
@@ -376,7 +376,7 @@ func workDaySet(raw string) map[time.Weekday]bool {
 // ended, as of now: the work-day end time on the latest work day whose end
 // is not after now. Days off (weekends by default) are skipped, so Monday's
 // summary covers everything since Friday evening.
-func previousWorkDayEnd(now time.Time, opts SummaryOptions) (time.Time, error) {
+func previousWorkDayEnd(now time.Time, opts *SummaryOptions) (time.Time, error) {
 	loc, err := time.LoadLocation(opts.Timezone)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("invalid timezone: %w", err)

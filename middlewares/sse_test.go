@@ -30,7 +30,7 @@ func TestSSE_DeliversEventsAfterServerWriteTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	lines := make(chan string, 10)
 	go func() {
 		sc := bufio.NewScanner(resp.Body)
@@ -74,7 +74,7 @@ func TestSSE_SlowClientDoesNotBlockNotifyAll(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if tc, ok := conn.(*net.TCPConn); ok {
 		_ = tc.SetReadBuffer(1024)
 	}
@@ -130,7 +130,7 @@ func TestSSE_DeliversMessagesToConnectedClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if ct := resp.Header.Get("Content-Type"); ct != "text/event-stream" {
 		t.Fatalf("content type = %q", ct)
 	}

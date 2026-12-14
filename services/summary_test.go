@@ -38,13 +38,13 @@ func TestPreviousWorkDayEnd(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			o := opts
 			o.WorkDays = tt.workDays
-			got, err := previousWorkDayEnd(tt.now, o)
+			got, err := previousWorkDayEnd(tt.now, &o)
 			require.NoError(t, err)
 			assert.True(t, got.Equal(tt.want), "got %s, want %s", got, tt.want)
 		})
 	}
 
-	_, err = previousWorkDayEnd(time.Now(), SummaryOptions{Timezone: "Invalid/Timezone"})
+	_, err = previousWorkDayEnd(time.Now(), &SummaryOptions{Timezone: "Invalid/Timezone"})
 	assert.Error(t, err)
 }
 

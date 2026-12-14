@@ -12,7 +12,13 @@ Each person can get a Slack DM every work day summarizing their queue. Set it up
 | Tag filter | Limits the summary to tickets with the tags you choose |
 | Ticket filter | All tickets, or only tickets assigned to you |
 
-The summary lists tickets updated since the end of the previous work day, open tickets with active SLAs, and new CSAT ratings. It needs the person's Slack account linked on their profile.
+The summary covers the time since the end of the most recent completed work day (days off are skipped, so Monday's summary covers the weekend). It lists:
+
+- **Waiting on your reply:** updated, unsolved tickets where the customer wrote the latest public comment (up to 50 tickets are checked).
+- **Active SLAs:** updated tickets with an active SLA, and how long until each breaches.
+- **Satisfaction ratings:** good and bad ratings received on the person's tickets.
+
+Each list shows up to 15 tickets. The DM is sent on work days only, at the summary time or as soon after it as TicketPulse can (up to 6 hours late, for example after a restart). A failed send is retried every 15 minutes. It needs the person's Slack account linked on their profile.
 
 ## Daily alert log (admins)
 

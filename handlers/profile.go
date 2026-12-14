@@ -245,7 +245,7 @@ func (h *AppHandler) OnDemandSummaryHandler(w http.ResponseWriter, r *http.Reque
 
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
-	summary, err := zendeskClient.GenerateDailySummary(ctx, slackService, opts)
+	summary, err := zendeskClient.GenerateDailySummary(ctx, slackService, &opts)
 	if err != nil {
 		log.Printf("Error generating summary: %v", err)
 		if summary == "" {

@@ -18,6 +18,43 @@ type SchedulerService struct {
 	db           db.Database
 	slackService *SlackService
 	configCache  *ConfigCache
+
+	attemptsMu   sync.Mutex
+	lastAttempts map[int]time.Time
+}
+
+// scheduleCatchUp is how long after its time a daily job may still run. The
+// old check fired only within one minute of the target, so a slow scheduler
+// tick, a restart or one failed attempt meant no summary that day.
+const scheduleCatchUp = 6 * time.Hour
+
+// summaryRetryInterval spaces out retries of a failed daily summary.
+const summaryRetryInterval = 15 * time.Minute
+
+// scheduleDue reports whether a daily job set for hh:mm in loc is due at now:
+// at or after that time today, within scheduleCatchUp. It also returns
+// today's date (midnight in loc).
+func scheduleDue(now time.Time, loc *time.Location, hh, mm int) (bool, time.Time) {
+	local := now.In(loc)
+	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
+	at := time.Date(local.Year(), local.Month(), local.Day(), hh, mm, 0, 0, loc)
+	return !local.Before(at) && local.Sub(at) < scheduleCatchUp, today
+}
+
+func (s *SchedulerService) retryAllowed(userID int, now time.Time) bool {
+	s.attemptsMu.Lock()
+	defer s.attemptsMu.Unlock()
+	last, ok := s.lastAttempts[userID]
+	return !ok || now.Sub(last) >= summaryRetryInterval
+}
+
+func (s *SchedulerService) noteAttempt(userID int, now time.Time) {
+	s.attemptsMu.Lock()
+	defer s.attemptsMu.Unlock()
+	if s.lastAttempts == nil {
+		s.lastAttempts = map[int]time.Time{}
+	}
+	s.lastAttempts[userID] = now
 }
 
 // NewSchedulerService creates a new scheduler service
@@ -65,29 +102,22 @@ func (s *SchedulerService) checkAndSendSummaries(ctx context.Context) error {
 			continue
 		}
 
-		nowInTZ := now.In(loc)
 		summaryTime := user.SummaryTime.Time
-
-		currentMinutes := nowInTZ.Hour()*60 + nowInTZ.Minute()
-		targetMinutes := summaryTime.Hour()*60 + summaryTime.Minute()
-
-		timeDiff := currentMinutes - targetMinutes
-		if timeDiff < 0 {
-			timeDiff = -timeDiff
+		due, today := scheduleDue(now, loc, summaryTime.Hour(), summaryTime.Minute())
+		if !due {
+			continue
 		}
-
-		logging.Debug(logging.AreaScheduler, "User %s: current=%02d:%02d target=%02d:%02d diff=%dm (tz=%s)",
-			user.Email, nowInTZ.Hour(), nowInTZ.Minute(), summaryTime.Hour(), summaryTime.Minute(), timeDiff, user.Timezone.String)
-
-		if timeDiff <= 1 {
-			today := time.Date(nowInTZ.Year(), nowInTZ.Month(), nowInTZ.Day(), 0, 0, 0, 0, loc)
-			_, err := models.GetDailySummaryLog(ctx, s.db, user.ID, today)
-			if err == nil {
-				logging.Debug(logging.AreaScheduler, "User %s: summary already sent today, skipping", user.Email)
-				continue
-			}
-			tasks = append(tasks, summaryTask{user: *user, today: today})
+		if !workDaySet(user.WorkDays)[today.Weekday()] {
+			logging.Debug(logging.AreaScheduler, "User %s: %s is not a work day, skipping", user.Email, today.Weekday())
+			continue
 		}
+		if _, err := models.GetDailySummaryLog(ctx, s.db, user.ID, today); err == nil {
+			continue // already sent today
+		}
+		if !s.retryAllowed(user.ID, now) {
+			continue
+		}
+		tasks = append(tasks, summaryTask{user: *user, today: today})
 	}
 
 	if len(tasks) == 0 {
@@ -108,6 +138,7 @@ func (s *SchedulerService) checkAndSendSummaries(ctx context.Context) error {
 			defer func() { <-sem }()
 
 			logging.Debug(logging.AreaScheduler, "User %s: sending daily summary now", t.user.Email)
+			s.noteAttempt(t.user.ID, now)
 			if err := s.sendDailySummary(ctx, &t.user); err != nil {
 				log.Printf("Failed to send daily summary to user %s: %v", t.user.Email, err)
 				return
@@ -160,7 +191,7 @@ func (s *SchedulerService) sendDailySummary(ctx context.Context, user *models.Us
 		ticketFilterMode = TicketFilterAssigned
 	}
 
-	_, err = zc.GenerateDailySummary(ctx, s.slackService, SummaryOptions{
+	_, err = zc.GenerateDailySummary(ctx, s.slackService, &SummaryOptions{
 		UserEmail:        user.Email,
 		WorkDayStart:     user.WorkDayStartTime.Time,
 		WorkDayEnd:       user.WorkDayEndTime.Time,
@@ -206,29 +237,15 @@ func (s *SchedulerService) checkAndSendDailyAlertLog(ctx context.Context) error 
 		return nil
 	}
 
-	nowInTZ := time.Now().In(loc)
-
 	parsedTarget, err := time.Parse("15:04", targetTime)
 	if err != nil {
 		log.Printf("Invalid daily alert log time %q: %v", targetTime, err)
 		return nil
 	}
-
-	currentMinutes := nowInTZ.Hour()*60 + nowInTZ.Minute()
-	targetMinutes := parsedTarget.Hour()*60 + parsedTarget.Minute()
-
-	timeDiff := currentMinutes - targetMinutes
-	if timeDiff < 0 {
-		timeDiff = -timeDiff
-	}
-
-	if timeDiff > 1 {
+	if due, _ := scheduleDue(time.Now(), loc, parsedTarget.Hour(), parsedTarget.Minute()); !due {
 		return nil
 	}
-
-	logging.Debug(logging.AreaScheduler, "Daily alert log: time match (current=%02d:%02d target=%s tz=%s), sending...",
-		nowInTZ.Hour(), nowInTZ.Minute(), targetTime, tz)
-
+	// sendDailyAlertLog records each date it posts, so later ticks skip it.
 	return sendDailyAlertLog(ctx, s.db, s.slackService, s.configCache)
 }
 

@@ -8,3 +8,6 @@ users.db-wal
 
 # Docs site build output
 /site/
+
+# Test coverage output
+coverage.out

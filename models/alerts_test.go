@@ -630,33 +630,6 @@ func TestSLAAlertCache_ClearByID(t *testing.T) {
 	assert.Nil(t, cached2)
 }
 
-func TestSLAAlertCache_ClearByTicket(t *testing.T) {
-	database := setupTestDB(t)
-	defer func() { _ = database.Close() }()
-
-	err := CreateUser(database, "test@example.com", "Test User", AdminRole, false)
-	require.NoError(t, err)
-	user, err := GetUserByEmail(database, "test@example.com")
-	require.NoError(t, err)
-
-	ctx := context.Background()
-	entries := []SLAAlertCache{
-		{UserID: int64(user.ID), TicketID: 200, AlertType: "sla_reply", MetricType: "reply_time", BreachAt: time.Now().Add(2 * time.Hour), Label: "test reply"},
-		{UserID: int64(user.ID), TicketID: 200, AlertType: "sla_resolution", MetricType: "resolution_time", BreachAt: time.Now().Add(4 * time.Hour), Label: "test resolution"},
-	}
-	for _, entry := range entries {
-		err = CreateSLAAlertCache(ctx, database, &entry)
-		require.NoError(t, err)
-	}
-
-	err = ClearSLAAlertCacheByTicket(ctx, database, 200)
-	assert.NoError(t, err)
-
-	cached, err := GetSLAAlertCache(ctx, database, user.ID, 200, "sla_reply", "reply_time")
-	assert.Error(t, err)
-	assert.Nil(t, cached)
-}
-
 // --- DailySummaryLog Tests ---
 
 func TestDailySummaryLog_CreateAndGet(t *testing.T) {

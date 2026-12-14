@@ -315,38 +315,6 @@ func GetAllTagAlerts(db db.Database) ([]TagAlert, error) {
 	return alerts, rows.Err()
 }
 
-// GetAllTagAlertsPaginated retrieves tag alerts with LIMIT and OFFSET for pagination.
-func GetAllTagAlertsPaginated(db db.Database, limit, offset int) ([]TagAlert, error) {
-	rows, err := db.Query(`
-		SELECT 
-			uta.id, uta.tag, uta.slack_channel_id, uta.slack_channel_name, uta.alert_type, uta.conditions,
-			u.id, u.name, u.email 
-		FROM 
-			user_tag_alerts uta 
-		INNER JOIN 
-			users u ON uta.user_id = u.id
-		ORDER BY uta.id
-		LIMIT ? OFFSET ?
-	`, limit, offset)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-
-	var alerts []TagAlert
-	for rows.Next() {
-		var alert TagAlert
-		var user User
-		err = rows.Scan(&alert.ID, &alert.Tag, &alert.SlackChannelID, &alert.SlackChannelName, &alert.AlertType, &alert.Conditions, &user.ID, &user.Name, &user.Email)
-		if err != nil {
-			return nil, err
-		}
-		alert.User = user
-		alerts = append(alerts, alert)
-	}
-	return alerts, rows.Err()
-}
-
 // UpdateDailySummarySettings updates the user's daily summary settings.
 func (u *User) UpdateDailySummarySettings(db db.Database, dailySummary bool, summaryTime time.Time) error {
 	_, err := db.Exec(`UPDATE users SET daily_summary = ?, summary_time = ? WHERE id = ?`, dailySummary, summaryTime, u.ID)

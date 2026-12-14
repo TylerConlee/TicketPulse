@@ -77,19 +77,6 @@ func ClearSLAAlertCache(ctx context.Context, db db.Database, cacheID int64) erro
 	return nil
 }
 
-// ClearSLAAlertCacheByTicket clears all cache entries for a specific ticket (useful when SLA is resolved)
-func ClearSLAAlertCacheByTicket(ctx context.Context, db db.Database, ticketID int64) error {
-	logging.Debug(logging.AreaCache, "ClearSLAAlertCacheByTicket: clearing all entries for ticket=%d", ticketID)
-	query := `DELETE FROM sla_alert_cache WHERE ticket_id = ?`
-	_, err := db.ExecContext(ctx, query, ticketID)
-	if err != nil {
-		logging.Debug(logging.AreaCache, "ClearSLAAlertCacheByTicket: FAILED - %v", err)
-		return fmt.Errorf("failed to clear SLA alert cache entries for ticket: %w", err)
-	}
-	logging.Debug(logging.AreaCache, "ClearSLAAlertCacheByTicket: SUCCESS")
-	return nil
-}
-
 // DailySummaryLog represents a log entry for sent daily summaries
 type DailySummaryLog struct {
 	ID          int64     `db:"id"`

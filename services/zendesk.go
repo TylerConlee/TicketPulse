@@ -346,7 +346,12 @@ func processTickets(ctx context.Context, db db.Database, tickets []zendesk.Ticke
 			switch alert.AlertType {
 			case AlertTypeNewTicket:
 				if !isNewTicket(ticket, window) {
-					recordSkip(ctx, db, alert, ticket, models.SkipReasonNewTicketOutsideWindow)
+					// Only worth logging for tickets that changed in this window;
+					// every open ticket in the SLA list would otherwise be
+					// logged as a skipped new-ticket alert on every poll.
+					if isUpdatedTicket(ticket, window.from()) {
+						recordSkip(ctx, db, alert, ticket, models.SkipReasonNewTicketOutsideWindow)
+					}
 					continue
 				}
 				if alreadyAlerted(ctx, db, alert, ticket, AlertTypeNewTicket, time.Time{}) {

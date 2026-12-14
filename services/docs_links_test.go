@@ -55,9 +55,7 @@ func docsPageExists(docs, page string) bool {
 	if page == "" {
 		page = "index"
 	}
-	if strings.HasSuffix(page, ".html") {
-		page = strings.TrimSuffix(page, ".html")
-	}
+	page = strings.TrimSuffix(page, ".html")
 	for _, p := range []string{page + ".md", filepath.Join(page, "index.md")} {
 		if _, err := os.Stat(filepath.Join(docs, p)); err == nil {
 			return true

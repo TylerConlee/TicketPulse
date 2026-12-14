@@ -225,7 +225,8 @@ func (h *AppHandler) OnDemandSummaryHandler(w http.ResponseWriter, r *http.Reque
 		tagAlerts, err := models.GetTagAlertsByUser(h.DB, userID)
 		if err == nil {
 			tagMap := make(map[string]bool)
-			for _, alert := range tagAlerts {
+			for i := range tagAlerts {
+				alert := &tagAlerts[i]
 				if !tagMap[alert.Tag] {
 					tagMap[alert.Tag] = true
 					userTags = append(userTags, alert.Tag)

@@ -105,7 +105,8 @@ func (h *AppHandler) AlertOrgSearchHandler(w http.ResponseWriter, r *http.Reques
 	var out []services.NamedID
 	if rows, err := models.ListCSAccounts(r.Context(), h.DB); err == nil {
 		lq := strings.ToLower(q)
-		for _, a := range rows {
+		for i := range rows {
+			a := &rows[i]
 			if strings.Contains(strings.ToLower(a.Name), lq) {
 				out = append(out, services.NamedID{ID: a.OrgID, Name: a.Name})
 				if len(out) >= 15 {
@@ -146,7 +147,7 @@ func (h *AppHandler) AlertPreviewHandler(w http.ResponseWriter, r *http.Request)
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	preview, err := zc.PreviewRule(ctx, tag, conds, 7)
+	preview, err := zc.PreviewRule(ctx, tag, &conds, 7)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Zendesk search failed: " + err.Error()})
 		return

@@ -71,7 +71,8 @@ func BuildBoard(ctx context.Context, database db.Database, zc *ZendeskClient, ti
 	var orgIDs, assigneeIDs []int64
 	seenOrg, seenAssignee := map[int64]bool{}, map[int64]bool{}
 
-	for _, t := range tickets {
+	for idx := range tickets {
+		t := &tickets[idx]
 		info, ok := slaData[t.ID]
 		if !ok {
 			continue
@@ -113,7 +114,8 @@ func BuildBoard(ctx context.Context, database db.Database, zc *ZendeskClient, ti
 	watched := map[int64]bool{}
 	if database != nil {
 		if rows, err := models.ListCSAccounts(ctx, database); err == nil {
-			for _, r := range rows {
+			for i := range rows {
+				r := &rows[i]
 				orgNames[r.OrgID] = r.Name
 				watched[r.OrgID] = r.Watched
 			}

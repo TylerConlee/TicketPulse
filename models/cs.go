@@ -58,7 +58,8 @@ type TicketFact struct {
 // UpsertTicketFacts stores ticket metadata and returns the IDs that were new.
 func UpsertTicketFacts(ctx context.Context, database db.Database, facts []TicketFact) (map[int64]bool, error) {
 	created := map[int64]bool{}
-	for _, f := range facts {
+	for i := range facts {
+		f := &facts[i]
 		var exists int
 		_ = database.QueryRowContext(ctx, "SELECT 1 FROM cs_ticket_facts WHERE ticket_id = ?", f.TicketID).Scan(&exists)
 		var org interface{}

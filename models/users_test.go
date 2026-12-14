@@ -414,7 +414,7 @@ func TestUpdateUser(t *testing.T) {
 	user.Name = "New Name"
 	user.Role = AdminRole
 	user.DailySummary = true
-	err = UpdateUser(database, user)
+	err = UpdateUser(database, &user)
 	assert.NoError(t, err)
 
 	updated, err := GetUserByID(database, user.ID)

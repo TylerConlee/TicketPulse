@@ -46,11 +46,10 @@ func (zc *ZendeskClient) SearchTicketsWithActiveSLA() ([]zendesk.Ticket, map[int
 		req.Header.Set("Content-Type", "application/json")
 
 		logging.Debug(logging.AreaZendesk, "SearchTicketsWithActiveSLA: fetching page %d", page)
-		resp, err := zc.do(req)
+		resp, err := zc.doBuffered(req)
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to perform request: %w", err)
 		}
-		defer func() { _ = resp.Body.Close() }()
 
 		logging.Debug(logging.AreaZendesk, "SearchTicketsWithActiveSLA: response status=%s", resp.Status)
 
@@ -81,7 +80,8 @@ func (zc *ZendeskClient) SearchTicketsWithActiveSLA() ([]zendesk.Ticket, map[int
 		logging.Debug(logging.AreaZendesk, "SearchTicketsWithActiveSLA: page %d returned %d results, next_page=%q",
 			page, len(result.Results), result.NextPage)
 
-		for _, ticketResult := range result.Results {
+		for idx := range result.Results {
+			ticketResult := &result.Results[idx]
 			allTickets = append(allTickets, ticketResult.Ticket)
 			if len(ticketResult.SLAMetrics.PolicyMetrics) > 0 {
 				slaData[ticketResult.ID] = SLAInfo{
@@ -126,11 +126,10 @@ func (zc *ZendeskClient) SearchNewOrUpdatedTickets(since time.Time) ([]zendesk.T
 		}
 		req.Header.Set("Content-Type", "application/json")
 
-		resp, err := zc.do(req)
+		resp, err := zc.doBuffered(req)
 		if err != nil {
 			return nil, fmt.Errorf("failed to perform request: %w", err)
 		}
-		defer func() { _ = resp.Body.Close() }()
 
 		logging.Debug(logging.AreaZendesk, "SearchNewOrUpdatedTickets: page %d status=%s", page, resp.Status)
 
@@ -147,7 +146,8 @@ func (zc *ZendeskClient) SearchNewOrUpdatedTickets(since time.Time) ([]zendesk.T
 		}
 
 		logging.Debug(logging.AreaZendesk, "SearchNewOrUpdatedTickets: page %d returned %d tickets", page, len(result.Results))
-		for _, t := range result.Results {
+		for i := range result.Results {
+			t := &result.Results[i]
 			logging.Debug(logging.AreaZendesk, "  Ticket #%d: subject=%q status=%s updated=%s tags=%v",
 				t.ID, t.Subject, t.Status, t.UpdatedAt.Format(time.RFC3339), t.Tags)
 		}
@@ -177,11 +177,10 @@ func (zc *ZendeskClient) GetTicketsAssignedToUser(userID int64, since time.Time)
 		}
 		req.Header.Set("Content-Type", "application/json")
 
-		resp, err := zc.do(req)
+		resp, err := zc.doBuffered(req)
 		if err != nil {
 			return nil, fmt.Errorf("failed to perform request: %w", err)
 		}
-		defer func() { _ = resp.Body.Close() }()
 
 		if resp.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("failed to search tickets: received status %s", resp.Status)
@@ -396,10 +395,11 @@ func filterTicketsByTags(tickets []zendesk.Ticket, userTags []string) []zendesk.
 		tagMap[tag] = true
 	}
 
-	for _, ticket := range tickets {
+	for i := range tickets {
+		ticket := &tickets[i]
 		for _, ticketTag := range ticket.Tags {
 			if tagMap[ticketTag] {
-				filteredTickets = append(filteredTickets, ticket)
+				filteredTickets = append(filteredTickets, *ticket)
 				break
 			}
 		}
@@ -411,10 +411,11 @@ func filterTicketsByTags(tickets []zendesk.Ticket, userTags []string) []zendesk.
 // filterUnreadTickets filters unread tickets (those updated but not by the user).
 func filterUnreadTickets(tickets []zendesk.Ticket, userEmail string) []zendesk.Ticket {
 	var unreadTickets []zendesk.Ticket
-	for _, ticket := range tickets {
+	for i := range tickets {
+		ticket := &tickets[i]
 		email, _ := ticket.Via.Source.From["address"].(string)
 		if email != userEmail {
-			unreadTickets = append(unreadTickets, ticket)
+			unreadTickets = append(unreadTickets, *ticket)
 		}
 	}
 	return unreadTickets
@@ -424,12 +425,13 @@ func filterUnreadTickets(tickets []zendesk.Ticket, userEmail string) []zendesk.T
 func filterTicketsWithActiveSLA(tickets []zendesk.Ticket, slaData map[int64]SLAInfo) []zendesk.Ticket {
 	var activeSLATickets []zendesk.Ticket
 
-	for _, ticket := range tickets {
+	for i := range tickets {
+		ticket := &tickets[i]
 		if slaInfo, exists := slaData[ticket.ID]; exists {
 			// Check if any of the SLA metrics for the ticket are active
 			for _, metric := range slaInfo.PolicyMetrics {
 				if metric.Stage == "active" {
-					activeSLATickets = append(activeSLATickets, ticket)
+					activeSLATickets = append(activeSLATickets, *ticket)
 					break // No need to check further if we found an active SLA
 				}
 			}
@@ -447,7 +449,8 @@ func compileSummaryMessage(userName string, unreadTickets, openTicketsWithSLA []
 	// Unread Tickets
 	if len(unreadTickets) > 0 {
 		fmt.Fprintf(&sb, "You have %d unread tickets that were updated since %s:\n", len(unreadTickets), since.Format("January 2, 2006 15:04"))
-		for _, ticket := range unreadTickets {
+		for i := range unreadTickets {
+			ticket := &unreadTickets[i]
 			fmt.Fprintf(&sb, "- <%s|%s> (ID: %d)\n  %s\n", ticket.URL, ticket.Subject, ticket.ID, truncateDescription(ticket.Description, 30))
 		}
 	} else {
@@ -457,7 +460,8 @@ func compileSummaryMessage(userName string, unreadTickets, openTicketsWithSLA []
 	// Open Tickets with Active SLAs
 	if len(openTicketsWithSLA) > 0 {
 		fmt.Fprintf(&sb, "\nYou have %d open tickets with active SLAs:\n", len(openTicketsWithSLA))
-		for _, ticket := range openTicketsWithSLA {
+		for i := range openTicketsWithSLA {
+			ticket := &openTicketsWithSLA[i]
 			fmt.Fprintf(&sb, "- <%s|%s> (ID: %d)\n  %s\n", ticket.URL, ticket.Subject, ticket.ID, truncateDescription(ticket.Description, 30))
 		}
 	} else {

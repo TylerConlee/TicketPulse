@@ -77,7 +77,7 @@ func (h *AppHandler) CSSettingsHandler(w http.ResponseWriter, r *http.Request, s
 	h.renderTemplate(w, "templates/admin/customer_success.html", data)
 }
 
-func csSettingsFromForm(r *http.Request, cur services.CustomerSuccessSettings) services.CustomerSuccessSettings {
+func csSettingsFromForm(r *http.Request, cur *services.CustomerSuccessSettings) services.CustomerSuccessSettings {
 	_ = r.ParseForm()
 	num := func(key string, def int) int {
 		if v, err := strconv.Atoi(strings.TrimSpace(r.FormValue(key))); err == nil && v >= 0 {
@@ -85,7 +85,7 @@ func csSettingsFromForm(r *http.Request, cur services.CustomerSuccessSettings) s
 		}
 		return def
 	}
-	cfg := cur
+	cfg := *cur // copy: the caller's settings stay untouched
 	cfg.Enabled = lastFormValue(r, "enabled") == "true"
 	cfg.RenewalDateField = r.FormValue("renewal_date_field")
 	cfg.ContractValueField = r.FormValue("contract_value_field")

@@ -28,7 +28,7 @@ var zendeskFormKeys = []string{
 
 // zendeskSettingsFromForm resolves settings from posted form values. Blank secret
 // fields fall back to the stored value so admins don't have to re-enter them.
-func (h *AppHandler) zendeskSettingsFromForm(r *http.Request) services.ZendeskSettings {
+func (h *AppHandler) zendeskSettingsFromForm(r *http.Request) *services.ZendeskSettings {
 	return services.LoadZendeskSettings(func(key string) (string, error) {
 		v := strings.TrimSpace(r.FormValue(key))
 		if key == services.CfgZendeskSubdomain {

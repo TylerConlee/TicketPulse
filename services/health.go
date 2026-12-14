@@ -37,10 +37,11 @@ type HealthSnapshot struct {
 func init() { Health.s.StartedAt = time.Now() }
 
 // Snapshot returns a copy of the current state.
-func (h *ServiceHealth) Snapshot() HealthSnapshot {
+func (h *ServiceHealth) Snapshot() *HealthSnapshot {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	return h.s
+	snap := h.s
+	return &snap
 }
 
 // RecordPoll stores the outcome of a polling cycle.

@@ -22,7 +22,7 @@ type SLAAlertCache struct {
 }
 
 // CreateSLAAlertCache inserts a new entry into the sla_alert_cache table.
-func CreateSLAAlertCache(ctx context.Context, db db.Database, cacheEntry SLAAlertCache) error {
+func CreateSLAAlertCache(ctx context.Context, db db.Database, cacheEntry *SLAAlertCache) error {
 	logging.Debug(logging.AreaCache, "CreateSLAAlertCache: inserting user=%d ticket=%d alertType=%s metricType=%s label=%q breach_at=%s",
 		cacheEntry.UserID, cacheEntry.TicketID, cacheEntry.AlertType, cacheEntry.MetricType, cacheEntry.Label, cacheEntry.BreachAt.Format(time.RFC3339))
 
@@ -360,7 +360,7 @@ type SkippedAlert struct {
 	CreatedAt  string `db:"created_at"`
 }
 
-func CreateSkippedAlert(ctx context.Context, db db.Database, entry SkippedAlert) error {
+func CreateSkippedAlert(ctx context.Context, db db.Database, entry *SkippedAlert) error {
 	query := `INSERT INTO skipped_alerts (ticket_id, user_id, tag, alert_type, skip_reason, metric_type, label) VALUES (?, ?, ?, ?, ?, ?, ?)`
 	_, err := db.ExecContext(ctx, query, entry.TicketID, entry.UserID, entry.Tag, entry.AlertType, entry.SkipReason, entry.MetricType, entry.Label)
 	if err != nil {

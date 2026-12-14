@@ -48,12 +48,12 @@ func TestCustomThresholdsDriveSlaConditionMatches(t *testing.T) {
 	defer SetActiveSLAThresholds(DefaultSLAThresholdConfig().Resolve())
 	SetActiveSLAThresholds(SLAThresholdConfig{TierMinutes: []int{480}, MaxBreachAgeHours: 1}.Resolve())
 
-	label, _, metricType, ok := SlaConditionMatches(SLAPolicyMetric{Metric: "first_reply_time", Stage: "active", BreachAt: time.Now().Add(5 * time.Hour)})
+	label, _, metricType, ok := SlaConditionMatches(&SLAPolicyMetric{Metric: "first_reply_time", Stage: "active", BreachAt: time.Now().Add(5 * time.Hour)})
 	require.True(t, ok)
 	assert.Equal(t, "Less than 8 hours remaining", label)
 	assert.Equal(t, MetricTypeReply, metricType)
 
-	_, _, _, ok = SlaConditionMatches(SLAPolicyMetric{Metric: "first_reply_time", Stage: "active", BreachAt: time.Now().Add(-2 * time.Hour)})
+	_, _, _, ok = SlaConditionMatches(&SLAPolicyMetric{Metric: "first_reply_time", Stage: "active", BreachAt: time.Now().Add(-2 * time.Hour)})
 	assert.False(t, ok, "breach older than the 1h cutoff is ignored")
 }
 

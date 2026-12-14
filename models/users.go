@@ -65,7 +65,7 @@ func CreateUser(db db.Database, email, name string, role Role, dailySummary bool
 }
 
 // UpdateUser updates a user's information in the database
-func UpdateUser(db db.Database, user User) error {
+func UpdateUser(db db.Database, user *User) error {
 
 	_, err := db.Exec(
 		`UPDATE users SET name = ?, role = ?, daily_summary = ? WHERE id = ?`,

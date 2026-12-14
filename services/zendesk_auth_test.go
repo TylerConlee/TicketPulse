@@ -94,8 +94,8 @@ func (f *fakeZendesk) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func oauthSettings() ZendeskSettings {
-	return ZendeskSettings{
+func oauthSettings() *ZendeskSettings {
+	return &ZendeskSettings{
 		Subdomain: "acme", Mode: ZendeskAuthModeOAuth,
 		OAuthClientID: "tp-client", OAuthClientSecret: "s3cret", OAuthScope: DefaultZendeskOAuthScope,
 	}
@@ -256,7 +256,7 @@ func TestAPITokenAuthStillWorks(t *testing.T) {
 	defer srv.Close()
 	t.Setenv("ZENDESK_BASE_URL", srv.URL)
 
-	zc, err := NewZendeskClientFromSettings(ZendeskSettings{
+	zc, err := NewZendeskClientFromSettings(&ZendeskSettings{
 		Subdomain: "acme", Mode: ZendeskAuthModeAPIToken, Email: "agent@example.com", APIToken: "legacy",
 	}, nil, &http.Client{Timeout: 5 * time.Second})
 	require.NoError(t, err)

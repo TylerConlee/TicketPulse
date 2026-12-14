@@ -47,7 +47,7 @@ func (h *AppHandler) zendeskLoginSettings() (services.ZendeskSettings, bool) {
 		get = h.ConfigCache.Get
 	}
 	s := services.LoadZendeskSettings(get)
-	return s, s.Subdomain != "" && s.HasOAuth()
+	return *s, s.Subdomain != "" && s.HasOAuth()
 }
 
 // ZendeskLoginEnabled reports whether Sign in with Zendesk can be offered.
@@ -137,7 +137,7 @@ func (h *AppHandler) ZendeskCallbackHandler(w http.ResponseWriter, r *http.Reque
 
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	me, err := exchangeZendeskLoginCode(ctx, s, r.FormValue("code"))
+	me, err := exchangeZendeskLoginCode(ctx, &s, r.FormValue("code"))
 	if err != nil {
 		log.Println("Zendesk login: exchange failed:", err)
 		http.Redirect(w, r, "/login?error=failed", http.StatusSeeOther)
@@ -160,7 +160,7 @@ func (h *AppHandler) ZendeskCallbackHandler(w http.ResponseWriter, r *http.Reque
 		http.Redirect(w, r, "/login?error=failed", http.StatusSeeOther)
 		return
 	}
-	if err := createSession(w, r, user); err != nil {
+	if err := createSession(w, r, &user); err != nil {
 		log.Println("Zendesk login: session error:", err)
 		http.Redirect(w, r, "/login?error=failed", http.StatusSeeOther)
 		return
@@ -176,7 +176,7 @@ type zendeskMe struct {
 	Active bool   `json:"active"`
 }
 
-func exchangeZendeskLoginCode(ctx context.Context, s services.ZendeskSettings, code string) (*zendeskMe, error) {
+func exchangeZendeskLoginCode(ctx context.Context, s *services.ZendeskSettings, code string) (*zendeskMe, error) {
 	if code == "" {
 		return nil, errors.New("missing authorization code")
 	}

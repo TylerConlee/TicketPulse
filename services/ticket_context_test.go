@@ -14,7 +14,7 @@ func TestNewTicketContext(t *testing.T) {
 	}
 	slaInfo := &SLAInfo{}
 
-	ctx := NewTicketContext(ticket, slaInfo, "example")
+	ctx := NewTicketContext(&ticket, slaInfo, "example")
 
 	assert.Equal(t, ticket, ctx.Ticket)
 	assert.Equal(t, slaInfo, ctx.SLAInfo)
@@ -25,7 +25,7 @@ func TestNewTicketContext(t *testing.T) {
 
 func TestTicketContext_WithRequester(t *testing.T) {
 	ticket := zendesk.Ticket{ID: 1}
-	ctx := NewTicketContext(ticket, nil, "test")
+	ctx := NewTicketContext(&ticket, nil, "test")
 
 	ctx = ctx.WithRequester("John Doe")
 
@@ -34,7 +34,7 @@ func TestTicketContext_WithRequester(t *testing.T) {
 
 func TestTicketContext_WithOrganization(t *testing.T) {
 	ticket := zendesk.Ticket{ID: 1}
-	ctx := NewTicketContext(ticket, nil, "test")
+	ctx := NewTicketContext(&ticket, nil, "test")
 
 	ctx = ctx.WithOrganization("Acme Corp")
 
@@ -43,7 +43,7 @@ func TestTicketContext_WithOrganization(t *testing.T) {
 
 func TestTicketContext_Chaining(t *testing.T) {
 	ticket := zendesk.Ticket{ID: 1}
-	ctx := NewTicketContext(ticket, nil, "test").
+	ctx := NewTicketContext(&ticket, nil, "test").
 		WithRequester("Jane Smith").
 		WithOrganization("Tech Inc")
 

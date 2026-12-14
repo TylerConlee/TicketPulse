@@ -286,7 +286,8 @@ func buildChannelList(slackService *services.SlackService) []struct {
 	if err != nil {
 		return channels
 	}
-	for _, ch := range slackChannels {
+	for i := range slackChannels {
+		ch := &slackChannels[i]
 		channels = append(channels, struct {
 			ID   string
 			Name string
@@ -306,7 +307,8 @@ func resolveChannelName(slackService *services.SlackService, channelID string) s
 	if err != nil {
 		return ""
 	}
-	for _, ch := range channels {
+	for i := range channels {
+		ch := &channels[i]
 		if ch.ID == channelID {
 			return ch.Name
 		}
@@ -318,7 +320,8 @@ func groupAlertsByChannel(alerts []models.TagAlert) []channelGroup {
 	groupMap := make(map[string]*channelGroup)
 	var order []string
 
-	for _, alert := range alerts {
+	for i := range alerts {
+		alert := &alerts[i]
 		if _, exists := groupMap[alert.SlackChannelID]; !exists {
 			name := alert.SlackChannelName
 			if name == "" {
@@ -331,7 +334,7 @@ func groupAlertsByChannel(alerts []models.TagAlert) []channelGroup {
 			order = append(order, alert.SlackChannelID)
 		}
 		g := groupMap[alert.SlackChannelID]
-		g.Alerts = append(g.Alerts, alert)
+		g.Alerts = append(g.Alerts, *alert)
 	}
 
 	var groups []channelGroup

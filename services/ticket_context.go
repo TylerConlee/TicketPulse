@@ -17,9 +17,9 @@ type TicketContext struct {
 }
 
 // NewTicketContext creates a TicketContext from a ticket with optional enrichment data.
-func NewTicketContext(ticket zendesk.Ticket, slaInfo *SLAInfo, subdomain string) TicketContext {
-	return TicketContext{
-		Ticket:           ticket,
+func NewTicketContext(ticket *zendesk.Ticket, slaInfo *SLAInfo, subdomain string) *TicketContext {
+	return &TicketContext{
+		Ticket:           *ticket,
 		SLAInfo:          slaInfo,
 		RequesterName:    "Unknown Requester",
 		OrganizationName: "Unknown Organization",
@@ -63,13 +63,13 @@ func formatInt64(n int64) string {
 }
 
 // WithRequester sets the requester name on the context.
-func (tc TicketContext) WithRequester(name string) TicketContext {
+func (tc *TicketContext) WithRequester(name string) *TicketContext {
 	tc.RequesterName = name
 	return tc
 }
 
 // WithOrganization sets the organization name on the context.
-func (tc TicketContext) WithOrganization(name string) TicketContext {
+func (tc *TicketContext) WithOrganization(name string) *TicketContext {
 	tc.OrganizationName = name
 	return tc
 }
@@ -149,7 +149,8 @@ func CollectUniqueRequesterIDs(tickets []zendesk.Ticket) []int64 {
 	seen := make(map[int64]bool)
 	var result []int64
 
-	for _, ticket := range tickets {
+	for i := range tickets {
+		ticket := &tickets[i]
 		if ticket.RequesterID > 0 && !seen[ticket.RequesterID] {
 			seen[ticket.RequesterID] = true
 			result = append(result, ticket.RequesterID)
@@ -164,7 +165,8 @@ func CollectUniqueOrganizationIDs(tickets []zendesk.Ticket) []int64 {
 	seen := make(map[int64]bool)
 	var result []int64
 
-	for _, ticket := range tickets {
+	for i := range tickets {
+		ticket := &tickets[i]
 		if ticket.OrganizationID > 0 && !seen[ticket.OrganizationID] {
 			seen[ticket.OrganizationID] = true
 			result = append(result, ticket.OrganizationID)
@@ -187,7 +189,8 @@ func (zc *ZendeskClient) EnrichTicketsWithContext(tickets []zendesk.Ticket, slaD
 
 	// Build contexts
 	contexts := make([]TicketContext, 0, len(tickets))
-	for _, ticket := range tickets {
+	for i := range tickets {
+		ticket := &tickets[i]
 		var slaInfo *SLAInfo
 		if info, ok := slaData[ticket.ID]; ok {
 			slaInfo = &info
@@ -205,7 +208,7 @@ func (zc *ZendeskClient) EnrichTicketsWithContext(tickets []zendesk.Ticket, slaD
 			ctx = ctx.WithOrganization(org.Name)
 		}
 
-		contexts = append(contexts, ctx)
+		contexts = append(contexts, *ctx)
 	}
 
 	return contexts
@@ -217,8 +220,9 @@ type TicketContextMap map[int64]TicketContext
 // BuildTicketContextMap creates a map of ticket ID to TicketContext.
 func BuildTicketContextMap(contexts []TicketContext) TicketContextMap {
 	result := make(TicketContextMap, len(contexts))
-	for _, ctx := range contexts {
-		result[ctx.Ticket.ID] = ctx
+	for i := range contexts {
+		ctx := &contexts[i]
+		result[ctx.Ticket.ID] = *ctx
 	}
 	return result
 }

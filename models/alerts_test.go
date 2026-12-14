@@ -577,7 +577,7 @@ func TestSLAAlertCache_CreateAndGet(t *testing.T) {
 		BreachAt:   time.Now().Add(2 * time.Hour),
 		Label:      "Less than 3 hours remaining",
 	}
-	err = CreateSLAAlertCache(ctx, database, entry)
+	err = CreateSLAAlertCache(ctx, database, &entry)
 	assert.NoError(t, err)
 
 	cached, err := GetSLAAlertCache(ctx, database, user.ID, 100, "sla_reply", "reply_time")
@@ -615,7 +615,7 @@ func TestSLAAlertCache_ClearByID(t *testing.T) {
 		BreachAt:   time.Now().Add(2 * time.Hour),
 		Label:      "test",
 	}
-	err = CreateSLAAlertCache(ctx, database, entry)
+	err = CreateSLAAlertCache(ctx, database, &entry)
 	require.NoError(t, err)
 
 	cached, err := GetSLAAlertCache(ctx, database, user.ID, 100, "sla_reply", "reply_time")
@@ -645,7 +645,7 @@ func TestSLAAlertCache_ClearByTicket(t *testing.T) {
 		{UserID: int64(user.ID), TicketID: 200, AlertType: "sla_resolution", MetricType: "resolution_time", BreachAt: time.Now().Add(4 * time.Hour), Label: "test resolution"},
 	}
 	for _, entry := range entries {
-		err = CreateSLAAlertCache(ctx, database, entry)
+		err = CreateSLAAlertCache(ctx, database, &entry)
 		require.NoError(t, err)
 	}
 
@@ -720,7 +720,7 @@ func TestClearExpiredSLAAlertCache_OnlyOldEntriesRemoved(t *testing.T) {
 		BreachAt:   time.Now().Add(2 * time.Hour),
 		Label:      "recent",
 	}
-	err = CreateSLAAlertCache(ctx, database, recentEntry)
+	err = CreateSLAAlertCache(ctx, database, &recentEntry)
 	require.NoError(t, err)
 
 	err = ClearExpiredSLAAlertCache(ctx, database)
@@ -750,7 +750,7 @@ func TestCreateSkippedAlert_Success(t *testing.T) {
 		AlertType:  "new_ticket",
 		SkipReason: SkipReasonNewTicketOutsideWindow,
 	}
-	err = CreateSkippedAlert(ctx, database, entry)
+	err = CreateSkippedAlert(ctx, database, &entry)
 	assert.NoError(t, err)
 }
 
@@ -773,7 +773,7 @@ func TestCreateSkippedAlert_WithMetricAndLabel(t *testing.T) {
 		MetricType: "reply_time",
 		Label:      "Less than 1 hour remaining",
 	}
-	err = CreateSkippedAlert(ctx, database, entry)
+	err = CreateSkippedAlert(ctx, database, &entry)
 	assert.NoError(t, err)
 }
 
@@ -920,7 +920,7 @@ func TestGetDailyAlertSummary_WithSkippedAlerts(t *testing.T) {
 
 	ctx := context.Background()
 
-	err = CreateSkippedAlert(ctx, database, SkippedAlert{
+	err = CreateSkippedAlert(ctx, database, &SkippedAlert{
 		TicketID:   100,
 		UserID:     int64(user.ID),
 		Tag:        "billing",
@@ -928,7 +928,7 @@ func TestGetDailyAlertSummary_WithSkippedAlerts(t *testing.T) {
 		SkipReason: SkipReasonNewTicketOutsideWindow,
 	})
 	require.NoError(t, err)
-	err = CreateSkippedAlert(ctx, database, SkippedAlert{
+	err = CreateSkippedAlert(ctx, database, &SkippedAlert{
 		TicketID:   200,
 		UserID:     int64(user.ID),
 		Tag:        "urgent",
@@ -984,7 +984,7 @@ func TestClearOldSkippedAlerts(t *testing.T) {
 	require.NoError(t, err)
 
 	ctx := context.Background()
-	err = CreateSkippedAlert(ctx, database, SkippedAlert{
+	err = CreateSkippedAlert(ctx, database, &SkippedAlert{
 		TicketID:   100,
 		UserID:     int64(user.ID),
 		Tag:        "billing",

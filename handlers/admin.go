@@ -120,7 +120,7 @@ func (h *AppHandler) handleEditUserPost(w http.ResponseWriter, r *http.Request, 
 	user.Role = role
 	user.DailySummary = r.FormValue("daily_summary") == "on"
 
-	err = models.UpdateUser(h.DB, user)
+	err = models.UpdateUser(h.DB, &user)
 	if err != nil {
 		http.Error(w, "Unable to update user", http.StatusInternalServerError)
 		return

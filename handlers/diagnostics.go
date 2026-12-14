@@ -72,7 +72,7 @@ func (h *AppHandler) DiagnosticsHandler(w http.ResponseWriter, r *http.Request, 
 	h.renderTemplate(w, "templates/admin/diagnostics.html", data)
 }
 
-func pollStatus(h services.HealthSnapshot) string {
+func pollStatus(h *services.HealthSnapshot) string {
 	switch {
 	case h.LastPollAt.IsZero():
 		return "waiting"

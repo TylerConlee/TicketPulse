@@ -68,7 +68,7 @@ type ZendeskSettings struct {
 }
 
 // BaseURL returns the Zendesk API origin for the account.
-func (s ZendeskSettings) BaseURL() string {
+func (s *ZendeskSettings) BaseURL() string {
 	return zendeskBaseURL(s.Subdomain)
 }
 
@@ -80,17 +80,17 @@ func zendeskBaseURL(subdomain string) string {
 }
 
 // HasOAuth reports whether OAuth client credentials are configured.
-func (s ZendeskSettings) HasOAuth() bool {
+func (s *ZendeskSettings) HasOAuth() bool {
 	return s.OAuthClientID != "" && s.OAuthClientSecret != ""
 }
 
 // HasAPIToken reports whether legacy API-token credentials are configured.
-func (s ZendeskSettings) HasAPIToken() bool {
+func (s *ZendeskSettings) HasAPIToken() bool {
 	return s.Email != "" && s.APIToken != ""
 }
 
 // Validate checks that the settings are complete for the selected mode.
-func (s ZendeskSettings) Validate() error {
+func (s *ZendeskSettings) Validate() error {
 	if s.Subdomain == "" {
 		return errors.New("zendesk subdomain is not configured")
 	}
@@ -110,12 +110,12 @@ func (s ZendeskSettings) Validate() error {
 }
 
 // UsingLegacyToken reports whether the connection still relies on API tokens.
-func (s ZendeskSettings) UsingLegacyToken() bool {
+func (s *ZendeskSettings) UsingLegacyToken() bool {
 	return s.Mode == ZendeskAuthModeAPIToken
 }
 
 // Authenticator builds the request authenticator for these settings.
-func (s ZendeskSettings) Authenticator(httpClient *http.Client) ZendeskAuthenticator {
+func (s *ZendeskSettings) Authenticator(httpClient *http.Client) ZendeskAuthenticator {
 	if s.Mode == ZendeskAuthModeAPIToken {
 		return &APITokenAuth{Email: s.Email, Token: s.APIToken}
 	}
@@ -127,7 +127,7 @@ func (s ZendeskSettings) Authenticator(httpClient *http.Client) ZendeskAuthentic
 //
 // Mode resolution: an explicit zendesk_auth_mode wins; otherwise OAuth is used when
 // a client ID and secret exist, and the legacy API token when only it exists.
-func LoadZendeskSettings(get func(string) (string, error)) ZendeskSettings {
+func LoadZendeskSettings(get func(string) (string, error)) *ZendeskSettings {
 	read := func(key string) string {
 		v, err := get(key)
 		if err == nil && strings.TrimSpace(v) != "" {
@@ -164,7 +164,7 @@ func LoadZendeskSettings(get func(string) (string, error)) ZendeskSettings {
 			s.Mode = ZendeskAuthModeAPIToken
 		}
 	}
-	return s
+	return &s
 }
 
 // normalizeSubdomain accepts "acme", "acme.zendesk.com" or "https://acme.zendesk.com/".
@@ -441,7 +441,7 @@ type ZendeskIdentity struct {
 
 // VerifyZendeskConnection authenticates with the given settings and returns the
 // Zendesk user that API actions will be attributed to.
-func VerifyZendeskConnection(ctx context.Context, s ZendeskSettings, base *http.Client) (*ZendeskIdentity, error) {
+func VerifyZendeskConnection(ctx context.Context, s *ZendeskSettings, base *http.Client) (*ZendeskIdentity, error) {
 	if err := s.Validate(); err != nil {
 		return nil, err
 	}

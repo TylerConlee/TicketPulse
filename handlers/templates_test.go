@@ -173,7 +173,7 @@ func TestTemplates_BoardAndAlerts(t *testing.T) {
 	a := baseData("Alerts")
 	a["ChannelGroups"] = groupAlertsByChannel([]models.TagAlert{
 		{ID: 1, Tag: "*", AlertType: "new_ticket", SlackChannelID: "C1", SlackChannelName: "cs",
-			Conditions: services.RuleConditions{Priorities: []string{"urgent"}}.JSON()},
+			Conditions: (&services.RuleConditions{Priorities: []string{"urgent"}}).JSON()},
 	})
 	a["SlackChannels"] = buildChannelList(nil)
 	a["AlertCount"] = 1

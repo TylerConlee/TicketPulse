@@ -22,7 +22,7 @@ import (
 var testNow = time.Date(2026, 12, 11, 18, 0, 0, 0, time.UTC)
 
 func TestScoreAccount_HealthyByDefault(t *testing.T) {
-	r := ScoreAccount(AccountActivity{OpenTickets: 1, Tickets30d: 2, Tickets90dBefore: 6, LastTicketAt: testNow.AddDate(0, 0, -3), HasTicketHistory: true},
+	r := ScoreAccount(&AccountActivity{OpenTickets: 1, Tickets30d: 2, Tickets90dBefore: 6, LastTicketAt: testNow.AddDate(0, 0, -3), HasTicketHistory: true},
 		DefaultHealthWeights(), 60, testNow)
 	assert.Equal(t, 100, r.Score)
 	assert.Equal(t, BandHealthy, r.Band)
@@ -32,7 +32,7 @@ func TestScoreAccount_HealthyByDefault(t *testing.T) {
 
 func TestScoreAccount_RiskSignalsAndCaps(t *testing.T) {
 	w := DefaultHealthWeights()
-	r := ScoreAccount(AccountActivity{
+	r := ScoreAccount(&AccountActivity{
 		OpenTickets: 6, UrgentOpen: 5, // 5*8=40, capped 24
 		BadCSAT90d: 1, GoodCSAT90d: 1, // -10, +2
 		SLABreaches30d: 2,                       // -12
@@ -53,7 +53,7 @@ func TestScoreAccount_RiskSignalsAndCaps(t *testing.T) {
 }
 
 func TestScoreAccount_SilenceAndRenewal(t *testing.T) {
-	r := ScoreAccount(AccountActivity{
+	r := ScoreAccount(&AccountActivity{
 		LastTicketAt: testNow.AddDate(0, 0, -75), HasTicketHistory: true,
 		RenewalDate: testNow.AddDate(0, 0, 45), RenewalWindowDays: 90, UrgentOpen: 3, OpenTickets: 3,
 	}, DefaultHealthWeights(), 60, testNow)
@@ -65,7 +65,7 @@ func TestScoreAccount_SilenceAndRenewal(t *testing.T) {
 	assert.Equal(t, BandWatch, r.Band)
 	assert.True(t, r.RenewalAtRisk)
 
-	r = ScoreAccount(AccountActivity{RenewalDate: testNow.AddDate(0, 0, 200)}, DefaultHealthWeights(), 60, testNow)
+	r = ScoreAccount(&AccountActivity{RenewalDate: testNow.AddDate(0, 0, 200)}, DefaultHealthWeights(), 60, testNow)
 	assert.False(t, r.InRenewal)
 	assert.False(t, r.SilenceFlagged, "no history means no silence flag")
 }

@@ -149,7 +149,8 @@ func (cf *CommentFetcher) FetchSingle(ctx context.Context, ticketID int64) Comme
 // A ticket needs checking if it was updated after the last poll time.
 func FilterTicketsNeedingCommentCheck(tickets []TicketContext, lastPollTime time.Time) []int64 {
 	var result []int64
-	for _, tc := range tickets {
+	for i := range tickets {
+		tc := &tickets[i]
 		if tc.Ticket.UpdatedAt != nil && tc.Ticket.UpdatedAt.After(lastPollTime) {
 			result = append(result, tc.Ticket.ID)
 		}

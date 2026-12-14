@@ -91,54 +91,56 @@ func DefaultHealthWeights() HealthWeights {
 }
 
 // LoadCustomerSuccessSettings reads settings, filling defaults for missing values.
-func LoadCustomerSuccessSettings(get func(string) (string, error)) CustomerSuccessSettings {
+func LoadCustomerSuccessSettings(get func(string) (string, error)) *CustomerSuccessSettings {
 	s := DefaultCustomerSuccessSettings()
 	raw, err := get(CfgCSSettings)
 	if err != nil || strings.TrimSpace(raw) == "" {
-		return s
+		return &s
 	}
 	_ = json.Unmarshal([]byte(raw), &s)
-	return s.withDefaults()
+	out := s.withDefaults()
+	return &out
 }
 
-func (s CustomerSuccessSettings) withDefaults() CustomerSuccessSettings {
+func (s *CustomerSuccessSettings) withDefaults() CustomerSuccessSettings {
+	out := *s // work on a copy so the receiver is never modified
 	d := DefaultCustomerSuccessSettings()
-	if s.RenewalWindowDays <= 0 {
-		s.RenewalWindowDays = d.RenewalWindowDays
+	if out.RenewalWindowDays <= 0 {
+		out.RenewalWindowDays = d.RenewalWindowDays
 	}
-	if s.SilenceDays <= 0 {
-		s.SilenceDays = d.SilenceDays
+	if out.SilenceDays <= 0 {
+		out.SilenceDays = d.SilenceDays
 	}
-	if s.HistoryDays <= 0 {
-		s.HistoryDays = d.HistoryDays
+	if out.HistoryDays <= 0 {
+		out.HistoryDays = d.HistoryDays
 	}
-	if s.HealthDropThreshold <= 0 {
-		s.HealthDropThreshold = d.HealthDropThreshold
+	if out.HealthDropThreshold <= 0 {
+		out.HealthDropThreshold = d.HealthDropThreshold
 	}
-	if s.DigestWeekday == "" {
-		s.DigestWeekday = d.DigestWeekday
+	if out.DigestWeekday == "" {
+		out.DigestWeekday = d.DigestWeekday
 	}
-	if s.DigestTime == "" {
-		s.DigestTime = d.DigestTime
+	if out.DigestTime == "" {
+		out.DigestTime = d.DigestTime
 	}
-	if s.DigestTZ == "" {
-		s.DigestTZ = d.DigestTZ
+	if out.DigestTZ == "" {
+		out.DigestTZ = d.DigestTZ
 	}
-	if s.Weights == (HealthWeights{}) {
-		s.Weights = d.Weights
+	if out.Weights == (HealthWeights{}) {
+		out.Weights = d.Weights
 	}
 	var tags []string
-	for _, t := range s.EscalationTags {
+	for _, t := range out.EscalationTags {
 		if t = strings.TrimSpace(strings.ToLower(t)); t != "" {
 			tags = append(tags, t)
 		}
 	}
-	s.EscalationTags = tags
-	return s
+	out.EscalationTags = tags
+	return out
 }
 
 // JSON serializes the settings for storage.
-func (s CustomerSuccessSettings) JSON() string {
+func (s *CustomerSuccessSettings) JSON() string {
 	b, _ := json.Marshal(s.withDefaults())
 	return string(b)
 }

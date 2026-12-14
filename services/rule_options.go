@@ -106,7 +106,7 @@ type RulePreview struct {
 
 // PreviewRule runs a rule's tag and conditions against tickets updated in the
 // last `days` days (up to 300 tickets).
-func (zc *ZendeskClient) PreviewRule(ctx context.Context, tag string, conds RuleConditions, days int) (RulePreview, error) {
+func (zc *ZendeskClient) PreviewRule(ctx context.Context, tag string, conds *RuleConditions, days int) (RulePreview, error) {
 	if days <= 0 {
 		days = 7
 	}
@@ -130,9 +130,10 @@ func (zc *ZendeskClient) PreviewRule(ctx context.Context, tag string, conds Rule
 		if err := zc.getJSON(ctx, next, &out); err != nil {
 			return p, err
 		}
-		for _, t := range out.Results {
+		for i := range out.Results {
+			t := &out.Results[i]
 			p.Scanned++
-			if RuleMatchesTicket(orDefault(tag, AnyTag), conds, t) {
+			if RuleMatchesTicket(orDefault(tag, AnyTag), conds, *t) {
 				p.Matched++
 				if len(p.Samples) < 8 {
 					ts := TicketSummary{ID: t.ID, Subject: t.Subject, Status: t.Status, Priority: t.Priority}

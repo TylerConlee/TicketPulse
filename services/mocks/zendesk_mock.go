@@ -100,7 +100,8 @@ func (m *MockZendeskClient) GetOrganizationByID(organizationID int64) (*services
 // GetLastPublicCommentTime mocks the GetLastPublicCommentTime method.
 func (m *MockZendeskClient) GetLastPublicCommentTime(ticketID int64) (time.Time, bool, error) {
 	args := m.Called(ticketID)
-	return args.Get(0).(time.Time), args.Bool(1), args.Error(2)
+	ts, _ := args.Get(0).(time.Time)
+	return ts, args.Bool(1), args.Error(2)
 }
 
 // GenerateDailySummary mocks the GenerateDailySummary method.

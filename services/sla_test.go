@@ -195,7 +195,7 @@ func TestSlaConditionMatches(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			label, color, metricType, matches := SlaConditionMatches(tt.metric)
+			label, color, metricType, matches := SlaConditionMatches(&tt.metric)
 
 			if matches != tt.shouldMatch {
 				t.Errorf("Expected match=%v, got match=%v", tt.shouldMatch, matches)

@@ -30,8 +30,9 @@ type accountView struct {
 
 func toAccountViews(list []services.ScoredAccount) []accountView {
 	out := make([]accountView, 0, len(list))
-	for _, a := range list {
-		v := accountView{ScoredAccount: a}
+	for i := range list {
+		a := &list[i]
+		v := accountView{ScoredAccount: *a}
 		switch {
 		case a.Owner != nil:
 			v.OwnerName = a.Owner.Name
@@ -71,7 +72,8 @@ func (h *AppHandler) AccountsHandler(w http.ResponseWriter, r *http.Request, cs 
 
 	var filtered []services.ScoredAccount
 	counts := map[string]int{}
-	for _, a := range scored {
+	for i := range scored {
+		a := &scored[i]
 		active := a.Activity.TotalTickets > 0 || a.Watched || a.Health.InRenewal || a.ContractValue > 0
 		if !active && view != "all" {
 			continue
@@ -108,7 +110,7 @@ func (h *AppHandler) AccountsHandler(w http.ResponseWriter, r *http.Request, cs 
 		if search != "" && !strings.Contains(strings.ToLower(a.Name), search) && !strings.Contains(strings.ToLower(a.Tier), search) {
 			continue
 		}
-		filtered = append(filtered, a)
+		filtered = append(filtered, *a)
 	}
 
 	switch q.Get("sort") {

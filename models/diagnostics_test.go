@@ -20,9 +20,9 @@ func TestDiagnosticsQueries(t *testing.T) {
 	require.NoError(t, err)
 
 	for i := 0; i < 3; i++ {
-		require.NoError(t, CreateSkippedAlert(ctx, database, SkippedAlert{TicketID: 10, UserID: int64(u.ID), Tag: "vip", AlertType: "sla_reply", SkipReason: SkipReasonSLADuplicate}))
+		require.NoError(t, CreateSkippedAlert(ctx, database, &SkippedAlert{TicketID: 10, UserID: int64(u.ID), Tag: "vip", AlertType: "sla_reply", SkipReason: SkipReasonSLADuplicate}))
 	}
-	require.NoError(t, CreateSkippedAlert(ctx, database, SkippedAlert{TicketID: 11, UserID: int64(u.ID), Tag: "vip", AlertType: "new_ticket", SkipReason: SkipReasonNewTicketOutsideWindow}))
+	require.NoError(t, CreateSkippedAlert(ctx, database, &SkippedAlert{TicketID: 11, UserID: int64(u.ID), Tag: "vip", AlertType: "new_ticket", SkipReason: SkipReasonNewTicketOutsideWindow}))
 
 	counts, err := GetSkippedAlertReasonCounts(database, 7)
 	require.NoError(t, err)

@@ -34,19 +34,19 @@ func TestMatchAlertsForTicket(t *testing.T) {
 
 	t.Run("matching tags", func(t *testing.T) {
 		ticket := zendesk.Ticket{Tags: []string{"urgent", "billing"}}
-		matched := matchAlertsForTicket(ticket, index)
+		matched := matchAlertsForTicket(&ticket, index)
 		assert.Len(t, matched, 3)
 	})
 
 	t.Run("no matching tags", func(t *testing.T) {
 		ticket := zendesk.Ticket{Tags: []string{"support", "general"}}
-		matched := matchAlertsForTicket(ticket, index)
+		matched := matchAlertsForTicket(&ticket, index)
 		assert.Empty(t, matched)
 	})
 
 	t.Run("empty ticket tags", func(t *testing.T) {
 		ticket := zendesk.Ticket{Tags: []string{}}
-		matched := matchAlertsForTicket(ticket, index)
+		matched := matchAlertsForTicket(&ticket, index)
 		assert.Empty(t, matched)
 	})
 }
@@ -72,7 +72,7 @@ func TestIsDuplicateSLAAlert(t *testing.T) {
 	ticket.ID = 100
 
 	t.Run("no existing cache entry", func(t *testing.T) {
-		isDup := isDuplicateSLAAlert(ctx, database, alert, ticket, AlertTypeSLAReply, MetricTypeReply, "Less than 3 hours remaining")
+		isDup := isDuplicateSLAAlert(ctx, database, &alert, ticket, AlertTypeSLAReply, MetricTypeReply, "Less than 3 hours remaining")
 		assert.False(t, isDup)
 	})
 
@@ -85,15 +85,15 @@ func TestIsDuplicateSLAAlert(t *testing.T) {
 			BreachAt:   time.Now().Add(2 * time.Hour),
 			Label:      "Less than 3 hours remaining",
 		}
-		err := models.CreateSLAAlertCache(ctx, database, entry)
+		err := models.CreateSLAAlertCache(ctx, database, &entry)
 		require.NoError(t, err)
 
-		isDup := isDuplicateSLAAlert(ctx, database, alert, ticket, AlertTypeSLAReply, MetricTypeReply, "Less than 3 hours remaining")
+		isDup := isDuplicateSLAAlert(ctx, database, &alert, ticket, AlertTypeSLAReply, MetricTypeReply, "Less than 3 hours remaining")
 		assert.True(t, isDup)
 	})
 
 	t.Run("different label clears old and is not duplicate", func(t *testing.T) {
-		isDup := isDuplicateSLAAlert(ctx, database, alert, ticket, AlertTypeSLAReply, MetricTypeReply, "Less than 2 hours remaining")
+		isDup := isDuplicateSLAAlert(ctx, database, &alert, ticket, AlertTypeSLAReply, MetricTypeReply, "Less than 2 hours remaining")
 		assert.False(t, isDup)
 	})
 }
@@ -104,7 +104,7 @@ func TestLogAlert(t *testing.T) {
 	ticket.ID = 123
 
 	assert.NotPanics(t, func() {
-		logAlert(alert, ticket, AlertTypeNewTicket)
+		logAlert(&alert, ticket, AlertTypeNewTicket)
 	})
 }
 
@@ -114,7 +114,7 @@ func TestLogAlert_EmptyFields(t *testing.T) {
 	ticket.ID = 0
 
 	assert.NotPanics(t, func() {
-		logAlert(alert, ticket, "")
+		logAlert(&alert, ticket, "")
 	})
 }
 
@@ -133,7 +133,7 @@ func TestCacheSLAAlert(t *testing.T) {
 	ticket.ID = 300
 	breachAt := time.Now().Add(2 * time.Hour)
 
-	cacheSLAAlert(ctx, database, alert, ticket, AlertTypeSLAReply, MetricTypeReply, breachAt, "Less than 3 hours remaining")
+	cacheSLAAlert(ctx, database, &alert, ticket, AlertTypeSLAReply, MetricTypeReply, breachAt, "Less than 3 hours remaining")
 
 	cached, err := models.GetSLAAlertCache(ctx, database, user.ID, 300, AlertTypeSLAReply, MetricTypeReply)
 	require.NoError(t, err)

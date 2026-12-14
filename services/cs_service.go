@@ -78,7 +78,7 @@ func (s *CSService) LastResult() CSSyncResult {
 	return s.lastResult
 }
 
-func (s *CSService) settings() CustomerSuccessSettings {
+func (s *CSService) settings() *CustomerSuccessSettings {
 	return LoadCustomerSuccessSettings(s.configCache.Get)
 }
 
@@ -169,7 +169,7 @@ func (s *CSService) setLastOrgSync(t time.Time) {
 	_ = s.configCache.Set(cfgCSLastOrgSync, t.UTC().Format(time.RFC3339))
 }
 
-func (s *CSService) syncOrganizations(ctx context.Context, zc *ZendeskClient, cfg CustomerSuccessSettings) (int, error) {
+func (s *CSService) syncOrganizations(ctx context.Context, zc *ZendeskClient, cfg *CustomerSuccessSettings) (int, error) {
 	total := 0
 	err := zc.EachOrganization(ctx, func(page []ZOrganization) error {
 		rows := make([]models.CSOrg, 0, len(page))
@@ -192,7 +192,7 @@ func (s *CSService) syncOrganizations(ctx context.Context, zc *ZendeskClient, cf
 }
 
 // syncTickets pulls the incremental ticket export from the saved cursor.
-func (s *CSService) syncTickets(ctx context.Context, zc *ZendeskClient, cfg CustomerSuccessSettings, now time.Time) (int, []models.TicketFact, bool, error) {
+func (s *CSService) syncTickets(ctx context.Context, zc *ZendeskClient, cfg *CustomerSuccessSettings, now time.Time) (int, []models.TicketFact, bool, error) {
 	cursor, _ := s.configCache.Get(cfgCSTicketCursor)
 	backfill := cursor == ""
 	start := now.AddDate(0, 0, -cfg.HistoryDays)
@@ -205,7 +205,8 @@ func (s *CSService) syncTickets(ctx context.Context, zc *ZendeskClient, cfg Cust
 			return seen, created, backfill, err
 		}
 		facts := make([]models.TicketFact, 0, len(p.Tickets))
-		for _, t := range p.Tickets {
+		for i := range p.Tickets {
+			t := &p.Tickets[i]
 			f := models.TicketFact{
 				TicketID: t.ID, Status: t.Status, Priority: t.Priority, Tags: t.Tags,
 				CSAT: t.SatisfactionRating.Score, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
@@ -219,9 +220,10 @@ func (s *CSService) syncTickets(ctx context.Context, zc *ZendeskClient, cfg Cust
 		if err != nil {
 			return seen, created, backfill, err
 		}
-		for _, f := range facts {
+		for i := range facts {
+			f := &facts[i]
 			if isNew[f.TicketID] {
-				created = append(created, f)
+				created = append(created, *f)
 			}
 		}
 		seen += len(facts)
@@ -247,13 +249,14 @@ type ScoredAccount struct {
 }
 
 // ScoreAccounts scores every synced account and stores today's snapshot.
-func (s *CSService) ScoreAccounts(ctx context.Context, cfg CustomerSuccessSettings, now time.Time) ([]ScoredAccount, error) {
+func (s *CSService) ScoreAccounts(ctx context.Context, cfg *CustomerSuccessSettings, now time.Time) ([]ScoredAccount, error) {
 	scored, err := BuildScoredAccounts(ctx, s.db, cfg, now)
 	if err != nil {
 		return nil, err
 	}
 	today := now.UTC()
-	for _, a := range scored {
+	for i := range scored {
+		a := &scored[i]
 		if err := models.SaveHealthSnapshot(ctx, s.db, a.OrgID, today, a.Health.Score, a.Health.Band); err != nil {
 			return nil, err
 		}
@@ -262,7 +265,7 @@ func (s *CSService) ScoreAccounts(ctx context.Context, cfg CustomerSuccessSettin
 }
 
 // BuildScoredAccounts computes health for all accounts without saving.
-func BuildScoredAccounts(ctx context.Context, database db.Database, cfg CustomerSuccessSettings, now time.Time) ([]ScoredAccount, error) {
+func BuildScoredAccounts(ctx context.Context, database db.Database, cfg *CustomerSuccessSettings, now time.Time) ([]ScoredAccount, error) {
 	rows, err := models.ListCSAccounts(ctx, database)
 	if err != nil {
 		return nil, err
@@ -274,7 +277,8 @@ func BuildScoredAccounts(ctx context.Context, database db.Database, cfg Customer
 	users, _ := models.GetAllUsers(database)
 
 	out := make([]ScoredAccount, 0, len(rows))
-	for _, r := range rows {
+	for i := range rows {
+		r := &rows[i]
 		act := activity[r.OrgID]
 		if act == nil {
 			act = &models.OrgActivity{OrgID: r.OrgID}
@@ -292,9 +296,9 @@ func BuildScoredAccounts(ctx context.Context, database db.Database, cfg Customer
 			in.RenewalDate = rd
 		}
 		out = append(out, ScoredAccount{
-			CSAccountRow: r,
+			CSAccountRow: *r,
 			Activity:     act,
-			Health:       ScoreAccount(in, cfg.Weights, cfg.SilenceDays, now),
+			Health:       ScoreAccount(&in, cfg.Weights, cfg.SilenceDays, now),
 			Owner:        resolveOwner(r, users),
 		})
 	}
@@ -303,7 +307,7 @@ func BuildScoredAccounts(ctx context.Context, database db.Database, cfg Customer
 
 // resolveOwner prefers a TicketPulse-assigned owner, then the mapped Zendesk
 // field (matched by email, then by name).
-func resolveOwner(r models.CSAccountRow, users []models.User) *models.User {
+func resolveOwner(r *models.CSAccountRow, users []models.User) *models.User {
 	if r.OwnerUserID.Valid {
 		for i := range users {
 			if int64(users[i].ID) == r.OwnerUserID.Int64 {
@@ -339,7 +343,7 @@ func (s *CSService) post(channel string, blocks ...slack.Block) bool {
 	return true
 }
 
-func accountChannel(a ScoredAccount, cfg CustomerSuccessSettings) string {
+func accountChannel(a *ScoredAccount, cfg CustomerSuccessSettings) string {
 	if a.WatchChannelID != "" {
 		return a.WatchChannelID
 	}
@@ -347,16 +351,18 @@ func accountChannel(a ScoredAccount, cfg CustomerSuccessSettings) string {
 }
 
 // alertNewTickets notifies watched accounts' channels about new tickets.
-func (s *CSService) alertNewTickets(ctx context.Context, cfg CustomerSuccessSettings, accounts []ScoredAccount, created []models.TicketFact) int {
+func (s *CSService) alertNewTickets(ctx context.Context, cfg *CustomerSuccessSettings, accounts []ScoredAccount, created []models.TicketFact) int {
 	byOrg := map[int64]ScoredAccount{}
-	for _, a := range accounts {
+	for i := range accounts {
+		a := &accounts[i]
 		if a.Watched {
-			byOrg[a.OrgID] = a
+			byOrg[a.OrgID] = *a
 		}
 	}
 	sub := s.subdomain()
 	sent := 0
-	for _, t := range created {
+	for i := range created {
+		t := &created[i]
 		a, ok := byOrg[t.OrgID]
 		if !ok || s.clock.Now().Sub(t.CreatedAt) > 2*time.Hour {
 			continue
@@ -367,7 +373,7 @@ func (s *CSService) alertNewTickets(ctx context.Context, cfg CustomerSuccessSett
 		text := fmt.Sprintf(":eyes: New ticket from watched account *%s*: <%s|#%d> (%s priority). Health %d/100 (%s).",
 			a.Name, fmt.Sprintf("https://%s.zendesk.com/agent/tickets/%d", sub, t.TicketID), t.TicketID,
 			orDefault(t.Priority, "normal"), a.Health.Score, BandLabel(a.Health.Band))
-		if s.post(accountChannel(a, cfg), csSection(text), csAccountContext(a)) {
+		if s.post(accountChannel(&a, *cfg), csSection(text), csAccountContext(&a)) {
 			sent++
 		}
 	}
@@ -375,11 +381,12 @@ func (s *CSService) alertNewTickets(ctx context.Context, cfg CustomerSuccessSett
 }
 
 // alertAccountChanges handles health drops, silence and renewal windows.
-func (s *CSService) alertAccountChanges(ctx context.Context, cfg CustomerSuccessSettings, accounts []ScoredAccount, now time.Time) int {
+func (s *CSService) alertAccountChanges(ctx context.Context, cfg *CustomerSuccessSettings, accounts []ScoredAccount, now time.Time) int {
 	sent := 0
 	weekAgo := now.AddDate(0, 0, -7)
-	for _, a := range accounts {
-		channel := accountChannel(a, cfg)
+	for i := range accounts {
+		a := &accounts[i]
+		channel := accountChannel(a, *cfg)
 		relevant := a.Watched || a.Health.InRenewal
 
 		if relevant && channel != "" {
@@ -387,7 +394,7 @@ func (s *CSService) alertAccountChanges(ctx context.Context, cfg CustomerSuccess
 				ref := now.Format("2006-01-02")
 				if fresh, _ := models.TryRecordCSAlert(ctx, s.db, a.OrgID, CSAlertHealthDrop, ref); fresh {
 					text := fmt.Sprintf(":chart_with_downwards_trend: *%s* health dropped from %d to %d this week.%s",
-						a.Name, prev, a.Health.Score, topSignals(a.Health, 3))
+						a.Name, prev, a.Health.Score, topSignals(&a.Health, 3))
 					if s.post(channel, csSection(text), csAccountContext(a)) {
 						sent++
 					}
@@ -408,7 +415,7 @@ func (s *CSService) alertAccountChanges(ctx context.Context, cfg CustomerSuccess
 		if cfg.AlertOnRenewal && a.Health.InRenewal {
 			if fresh, _ := models.TryRecordCSAlert(ctx, s.db, a.OrgID, CSAlertRenewal, a.RenewalDate); fresh {
 				text := fmt.Sprintf(":calendar: *%s* renews in %d days (%s). Health %d/100 (%s).%s",
-					a.Name, a.Health.DaysToRenewal, a.RenewalDate, a.Health.Score, BandLabel(a.Health.Band), topSignals(a.Health, 3))
+					a.Name, a.Health.DaysToRenewal, a.RenewalDate, a.Health.Score, BandLabel(a.Health.Band), topSignals(&a.Health, 3))
 				posted := s.post(channel, csSection(text), csAccountContext(a))
 				if a.Owner != nil && a.Owner.SlackUserID.Valid && a.Owner.SlackUserID.String != channel {
 					posted = s.post(a.Owner.SlackUserID.String, csSection(text), csAccountContext(a)) || posted
@@ -423,7 +430,7 @@ func (s *CSService) alertAccountChanges(ctx context.Context, cfg CustomerSuccess
 }
 
 // maybeSendDigests sends each account owner a weekly DM at the configured time.
-func (s *CSService) maybeSendDigests(ctx context.Context, cfg CustomerSuccessSettings, accounts []ScoredAccount, now time.Time) int {
+func (s *CSService) maybeSendDigests(ctx context.Context, cfg *CustomerSuccessSettings, accounts []ScoredAccount, now time.Time) int {
 	if !cfg.DigestEnabled || s.notifier == nil {
 		return 0
 	}
@@ -446,9 +453,10 @@ func (s *CSService) maybeSendDigests(ctx context.Context, cfg CustomerSuccessSet
 
 	byOwner := map[int][]ScoredAccount{}
 	owners := map[int]*models.User{}
-	for _, a := range accounts {
+	for i := range accounts {
+		a := &accounts[i]
 		if a.Owner != nil {
-			byOwner[a.Owner.ID] = append(byOwner[a.Owner.ID], a)
+			byOwner[a.Owner.ID] = append(byOwner[a.Owner.ID], *a)
 			owners[a.Owner.ID] = a.Owner
 		}
 	}
@@ -473,7 +481,8 @@ func (s *CSService) maybeSendDigests(ctx context.Context, cfg CustomerSuccessSet
 func BuildDigestBlocks(ctx context.Context, database db.Database, owner *models.User, accounts []ScoredAccount, now time.Time) []slack.Block {
 	sort.Slice(accounts, func(i, j int) bool { return accounts[i].Health.Score < accounts[j].Health.Score })
 	var atRisk, watch, renewing int
-	for _, a := range accounts {
+	for i := range accounts {
+		a := &accounts[i]
 		switch a.Health.Band {
 		case BandAtRisk:
 			atRisk++
@@ -491,7 +500,8 @@ func BuildDigestBlocks(ctx context.Context, database db.Database, owner *models.
 		slack.NewDividerBlock(),
 	}
 	shown := 0
-	for _, a := range accounts {
+	for i := range accounts {
+		a := &accounts[i]
 		if shown >= 10 {
 			break
 		}
@@ -506,7 +516,7 @@ func BuildDigestBlocks(ctx context.Context, database db.Database, owner *models.
 		if a.Health.InRenewal {
 			line += fmt.Sprintf(" · renews in %d days", a.Health.DaysToRenewal)
 		}
-		line += topSignals(a.Health, 2)
+		line += topSignals(&a.Health, 2)
 		blocks = append(blocks, csSection(line))
 		shown++
 	}
@@ -529,7 +539,7 @@ func BandLabel(b string) string {
 	return "Unscored"
 }
 
-func topSignals(h HealthResult, n int) string {
+func topSignals(h *HealthResult, n int) string {
 	var neg []HealthSignal
 	for _, sig := range h.Signals {
 		if sig.Points < 0 {
@@ -554,7 +564,7 @@ func csSection(text string) slack.Block {
 	return slack.NewSectionBlock(slack.NewTextBlockObject("mrkdwn", text, false, false), nil, nil)
 }
 
-func csAccountContext(a ScoredAccount) slack.Block {
+func csAccountContext(a *ScoredAccount) slack.Block {
 	parts := []string{fmt.Sprintf("<%s|Open in TicketPulse>", accountURL(a.OrgID))}
 	if a.Tier != "" {
 		parts = append(parts, "Tier: "+a.Tier)

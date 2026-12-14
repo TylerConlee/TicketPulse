@@ -200,10 +200,11 @@ func deduplicateTickets(slices ...[]zendesk.Ticket) []zendesk.Ticket {
 	seen := make(map[int64]bool)
 	var result []zendesk.Ticket
 	for _, tickets := range slices {
-		for _, t := range tickets {
+		for i := range tickets {
+			t := &tickets[i]
 			if !seen[t.ID] {
 				seen[t.ID] = true
-				result = append(result, t)
+				result = append(result, *t)
 			}
 		}
 	}

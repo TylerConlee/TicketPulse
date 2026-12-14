@@ -120,7 +120,7 @@ func (h *AppHandler) GoogleCallbackHandler(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	if err := createSession(w, r, user); err != nil {
+	if err := createSession(w, r, &user); err != nil {
 		log.Println("Error creating session:", err)
 		http.Redirect(w, r, "/login", http.StatusTemporaryRedirect)
 		return
@@ -167,7 +167,7 @@ func (h *AppHandler) getOrCreateUser(userInfo *oauth2api.Userinfo) (models.User,
 	return h.findOrProvisionUser(strings.ToLower(strings.TrimSpace(userInfo.Email)), userInfo.Name, false)
 }
 
-func createSession(w http.ResponseWriter, r *http.Request, user models.User) error {
+func createSession(w http.ResponseWriter, r *http.Request, user *models.User) error {
 	// Invalidate any existing session to prevent session fixation
 	if oldSession, err := store.Get(r, "session-name"); err == nil {
 		oldSession.Options.MaxAge = -1

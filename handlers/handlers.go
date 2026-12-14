@@ -17,8 +17,6 @@ import (
 // AppHandler struct will hold the database and service instances
 type AppHandler struct {
 	DB                 db.Database
-	SlackService       services.SlackServiceInterface
-	Zendesk            services.ZendeskClientInterface
 	ConfigCache        *services.ConfigCache
 	notifyConfigChange func()
 }
@@ -29,15 +27,6 @@ func NewAppHandler(db db.Database, configCache *services.ConfigCache, notifyFn f
 		DB:                 db,
 		ConfigCache:        configCache,
 		notifyConfigChange: notifyFn,
-	}
-}
-
-// NewAppHandlerWithServices initializes the AppHandler with database and service interfaces.
-func NewAppHandlerWithServices(db db.Database, slack services.SlackServiceInterface, zendesk services.ZendeskClientInterface) *AppHandler {
-	return &AppHandler{
-		DB:           db,
-		SlackService: slack,
-		Zendesk:      zendesk,
 	}
 }
 

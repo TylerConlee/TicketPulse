@@ -30,6 +30,7 @@ var dbTimeLayouts = []string{
 	"2006-01-02 15:04:05.999999999Z07:00",
 	"2006-01-02 15:04:05Z07:00",
 	"2006-01-02T15:04:05",
+	"2006-01-02 15:04:05.999999999 -0700 MST", // modernc.org/sqlite's default for time.Time
 }
 
 // ParseDBTime parses a stored timestamp. Values without a zone are UTC.

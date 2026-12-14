@@ -68,6 +68,10 @@ func NewPollingStateWithClock(clock Clock) *PollingState {
 // This is the testable core of the polling logic.
 func (ps *PollingService) PollOnce(ctx context.Context) (result PollingResult) {
 	started := time.Now()
+	// The window this poll covers starts where the previous poll's searches
+	// started, and ends now: anything changed while this poll runs is picked up
+	// by the next one.
+	window := PollWindow{Since: ps.pollingState.lastPollTime, Now: ps.clock.Now()}
 	defer func() {
 		Health.RecordPoll(started, result.ProcessedTicketsCount, result.Error)
 	}()
@@ -115,7 +119,7 @@ func (ps *PollingService) PollOnce(ctx context.Context) (result PollingResult) {
 	g.Go(func() error {
 		_ = gCtx // captured for cancellation awareness
 		var updErr error
-		newUpdatedTickets, updErr = zendeskClient.SearchNewOrUpdatedTickets(ps.pollingState.lastPollTime)
+		newUpdatedTickets, updErr = zendeskClient.SearchNewOrUpdatedTickets(window.from())
 		if updErr != nil {
 			return fmt.Errorf("failed to search new/updated tickets: %w", updErr)
 		}
@@ -131,8 +135,8 @@ func (ps *PollingService) PollOnce(ctx context.Context) (result PollingResult) {
 		return result
 	}
 
-	recordSLABreaches(ctx, ps.db, slaData, ps.clock.Now())
-	Board.Set(BuildBoard(ctx, ps.db, zendeskClient, slaTickets, slaData, ps.clock.Now()))
+	recordSLABreaches(ctx, ps.db, slaData, window.Now)
+	Board.Set(BuildBoard(ctx, ps.db, zendeskClient, slaTickets, slaData, window.Now))
 	if ps.sseServer != nil {
 		ps.sseServer.NotifyAll(`{"event":"board-update"}`)
 	}
@@ -146,17 +150,17 @@ func (ps *PollingService) PollOnce(ctx context.Context) (result PollingResult) {
 	if len(allTickets) == 0 {
 		log.Println("No tickets to process")
 	} else {
-		processTickets(ctx, ps.db, allTickets, slaData, ps.sseServer, ps.slackService, zendeskClient, ps.pollingState)
+		processTickets(ctx, ps.db, allTickets, slaData, ps.sseServer, ps.slackService, zendeskClient, window)
 		result.ProcessedTicketsCount = len(allTickets)
 	}
 
 	// Clear expired SLA cache entries
-	if err := models.ClearExpiredSLAAlertCache(ctx, ps.db); err != nil {
+	if err := models.ClearExpiredSLAAlertCache(ctx, ps.db, ActiveSLAThresholds().MaxBreachAge); err != nil {
 		log.Printf("Failed to clear expired SLA cache: %v", err)
 	}
 
-	// Update polling state
-	ps.pollingState.lastPollTime = ps.clock.Now()
+	// The next poll covers everything changed since this one started searching.
+	ps.pollingState.lastPollTime = window.Now
 
 	return result
 }

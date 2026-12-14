@@ -59,6 +59,9 @@ func (cf *CommentFetcher) FetchBatch(ctx context.Context, ticketIDs []int64) map
 		return make(map[int64]CommentInfo)
 	}
 
+	if cf.workerCount < 1 {
+		cf.workerCount = 1
+	}
 	jobs := make(chan int64, len(ticketIDs))
 	results := make(chan CommentInfo, len(ticketIDs))
 
@@ -106,11 +109,15 @@ func (cf *CommentFetcher) worker(ctx context.Context, jobs <-chan int64, results
 		default:
 		}
 
-		// Rate limiting - sleep before making the request
-		time.Sleep(cf.rateLimit)
+		// Rate limiting - pause before making the request
+		select {
+		case <-ctx.Done():
+			results <- CommentInfo{TicketID: ticketID, Error: ctx.Err()}
+			continue
+		case <-time.After(cf.rateLimit):
+		}
 
-		// Fetch the comment info
-		lastTime, isEndUser, err := cf.zc.GetLastPublicCommentTime(ticketID)
+		lastTime, isEndUser, err := cf.zc.GetLastPublicCommentTime(ctx, ticketID)
 		if err != nil {
 			log.Printf("CommentFetcher: Error fetching comments for ticket %d: %v", ticketID, err)
 		}
@@ -136,7 +143,7 @@ func (cf *CommentFetcher) FetchSingle(ctx context.Context, ticketID int64) Comme
 	default:
 	}
 
-	lastTime, isEndUser, err := cf.zc.GetLastPublicCommentTime(ticketID)
+	lastTime, isEndUser, err := cf.zc.GetLastPublicCommentTime(ctx, ticketID)
 	return CommentInfo{
 		TicketID:              ticketID,
 		LastPublicCommentTime: lastTime,

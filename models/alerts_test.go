@@ -697,7 +697,7 @@ func TestClearExpiredSLAAlertCache_NoEntries(t *testing.T) {
 	defer func() { _ = database.Close() }()
 
 	ctx := context.Background()
-	err := ClearExpiredSLAAlertCache(ctx, database)
+	err := ClearExpiredSLAAlertCache(ctx, database, 24*time.Hour)
 	assert.NoError(t, err)
 }
 
@@ -723,7 +723,7 @@ func TestClearExpiredSLAAlertCache_OnlyOldEntriesRemoved(t *testing.T) {
 	err = CreateSLAAlertCache(ctx, database, &recentEntry)
 	require.NoError(t, err)
 
-	err = ClearExpiredSLAAlertCache(ctx, database)
+	err = ClearExpiredSLAAlertCache(ctx, database, 24*time.Hour)
 	assert.NoError(t, err)
 
 	cached, err := GetSLAAlertCache(ctx, database, user.ID, 100, "sla_reply", "reply_time")

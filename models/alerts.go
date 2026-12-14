@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"time"
@@ -31,7 +32,7 @@ func CreateSLAAlertCache(ctx context.Context, db db.Database, cacheEntry *SLAAle
         VALUES (?, ?, ?, ?, ?, ?)
         RETURNING id
     `
-	err := db.QueryRowContext(ctx, query, cacheEntry.UserID, cacheEntry.TicketID, cacheEntry.AlertType, cacheEntry.MetricType, cacheEntry.BreachAt, cacheEntry.Label).Scan(&cacheEntry.ID)
+	err := db.QueryRowContext(ctx, query, cacheEntry.UserID, cacheEntry.TicketID, cacheEntry.AlertType, cacheEntry.MetricType, DBTime(cacheEntry.BreachAt), cacheEntry.Label).Scan(&cacheEntry.ID)
 	if err != nil {
 		logging.Debug(logging.AreaCache, "CreateSLAAlertCache: FAILED - %v", err)
 		return fmt.Errorf("failed to create SLA alert cache entry: %w", err)
@@ -46,12 +47,17 @@ func GetSLAAlertCache(ctx context.Context, db db.Database, userID, ticketID int,
 	logging.Debug(logging.AreaCache, "GetSLAAlertCache: looking up user=%d ticket=%d alertType=%s metricType=%s", userID, ticketID, alertType, metricType)
 
 	var cacheEntry SLAAlertCache
-	query := `SELECT id, user_id, ticket_id, alert_type, metric_type, breach_at, created_at, label FROM sla_alert_cache WHERE user_id = ? AND ticket_id = ? AND alert_type = ? AND metric_type = ?`
-	err := db.QueryRowContext(ctx, query, userID, ticketID, alertType, metricType).Scan(&cacheEntry.ID, &cacheEntry.UserID, &cacheEntry.TicketID, &cacheEntry.AlertType, &cacheEntry.MetricType, &cacheEntry.BreachAt, &cacheEntry.CreatedAt, &cacheEntry.Label)
+	query := `SELECT id, user_id, ticket_id, alert_type, metric_type, CAST(breach_at AS TEXT), CAST(created_at AS TEXT), label FROM sla_alert_cache WHERE user_id = ? AND ticket_id = ? AND alert_type = ? AND metric_type = ?`
+	var breachAt, createdAt sql.NullString
+	err := db.QueryRowContext(ctx, query, userID, ticketID, alertType, metricType).Scan(&cacheEntry.ID, &cacheEntry.UserID, &cacheEntry.TicketID, &cacheEntry.AlertType, &cacheEntry.MetricType, &breachAt, &createdAt, &cacheEntry.Label)
 	if err != nil {
 		logging.Debug(logging.AreaCache, "GetSLAAlertCache: no entry found (err=%v)", err)
 		return nil, err
 	}
+	// Parsed here rather than by the driver: rows written by older builds hold
+	// whatever text layout the SQLite driver of the day chose.
+	cacheEntry.BreachAt, _ = ParseDBTime(breachAt.String)
+	cacheEntry.CreatedAt, _ = ParseDBTime(createdAt.String)
 
 	logging.Debug(logging.AreaCache, "GetSLAAlertCache: FOUND id=%d label=%q created_at=%s",
 		cacheEntry.ID, cacheEntry.Label, cacheEntry.CreatedAt.Format(time.RFC3339))
@@ -118,19 +124,44 @@ func GetDailySummaryLog(ctx context.Context, db db.Database, userID int, summary
 	return &logEntry, nil
 }
 
-// ClearExpiredSLAAlertCache clears SLA alert cache entries that are old (created more than 24 hours ago).
-// This keeps recent breached SLA entries to prevent duplicate alerts, while cleaning up stale data.
-func ClearExpiredSLAAlertCache(ctx context.Context, db db.Database) error {
-	logging.Debug(logging.AreaCache, "ClearExpiredSLAAlertCache: clearing entries older than 24 hours")
-	query := `DELETE FROM sla_alert_cache WHERE created_at < datetime('now', '-24 hours')`
-	result, err := db.ExecContext(ctx, query)
+// ClearExpiredSLAAlertCache removes de-duplication entries that can no longer
+// matter: their SLA breached more than maxBreachAge ago (so it no longer alerts),
+// or they are over 31 days old. A fixed 24-hour expiry re-sent "BREACHED" every
+// day when the maximum breach age was set above 24 hours.
+func ClearExpiredSLAAlertCache(ctx context.Context, db db.Database, maxBreachAge time.Duration) error {
+	rows, err := db.Query(`SELECT id, CAST(breach_at AS TEXT), CAST(created_at AS TEXT) FROM sla_alert_cache`)
 	if err != nil {
-		logging.Debug(logging.AreaCache, "ClearExpiredSLAAlertCache: FAILED - %v", err)
-		return fmt.Errorf("failed to clear expired SLA alert cache entries: %w", err)
+		return fmt.Errorf("failed to read SLA alert cache: %w", err)
 	}
-	if rowsAffected, raErr := result.RowsAffected(); raErr == nil {
-		logging.Debug(logging.AreaCache, "ClearExpiredSLAAlertCache: deleted %d expired entries", rowsAffected)
+	now := Now()
+	var expired []int64
+	for rows.Next() {
+		var id int64
+		var breachAt, createdAt sql.NullString
+		if err := rows.Scan(&id, &breachAt, &createdAt); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if b, err := ParseDBTime(breachAt.String); err == nil && now.Sub(b) > maxBreachAge+time.Hour {
+			expired = append(expired, id)
+			continue
+		}
+		if c, err := ParseDBTime(createdAt.String); err == nil && now.Sub(c) > 31*24*time.Hour {
+			expired = append(expired, id)
+		}
 	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range expired {
+		if _, err := db.ExecContext(ctx, `DELETE FROM sla_alert_cache WHERE id = ?`, id); err != nil {
+			return fmt.Errorf("failed to clear expired SLA alert cache entries: %w", err)
+		}
+	}
+	logging.Debug(logging.AreaCache, "ClearExpiredSLAAlertCache: deleted %d expired entries", len(expired))
 	return nil
 }
 
@@ -159,6 +190,23 @@ func CreateAlertLog(ctx context.Context, db db.Database, logEntry AlertLog) erro
 	}
 	logging.Debug(logging.AreaDB, "CreateAlertLog: SUCCESS - id=%d", logEntry.ID)
 	return nil
+}
+
+// HasAlertLogSince reports whether userID was already sent alertType for the
+// ticket at or after since (a zero since means at any time).
+func HasAlertLogSince(ctx context.Context, db db.Database, userID, ticketID int64, alertType string, since time.Time) (bool, error) {
+	var n int
+	err := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM alert_logs WHERE user_id = ? AND ticket_id = ? AND alert_type = ? AND timestamp >= ?`,
+		userID, ticketID, alertType, sinceDBTime(since)).Scan(&n)
+	return n > 0, err
+}
+
+func sinceDBTime(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return DBTime(t)
 }
 
 // GetMostRecentAlertLogByTicketID returns the most recent alert log entry for a given ticket.

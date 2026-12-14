@@ -49,8 +49,40 @@ type ZendeskClient struct {
 	authInTransport bool
 
 	cacheMu           sync.Mutex
+	cacheExpires      time.Time
 	requesterCache    map[int64]*User
 	organizationCache map[int64]*Organization
+}
+
+// lookupCacheTTL bounds how long user and organization lookups are reused.
+// Polling builds a fresh client every cycle, but the Slack service keeps one
+// for the life of the process, so names and roles must eventually refresh.
+const lookupCacheTTL = time.Hour
+
+// expireCachesLocked empties the lookup caches once they are older than
+// lookupCacheTTL. The caller holds cacheMu.
+func (zc *ZendeskClient) expireCachesLocked() {
+	now := time.Now()
+	if zc.cacheExpires.IsZero() || now.After(zc.cacheExpires) {
+		if !zc.cacheExpires.IsZero() {
+			zc.requesterCache = make(map[int64]*User)
+			zc.organizationCache = make(map[int64]*Organization)
+		}
+		zc.cacheExpires = now.Add(lookupCacheTTL)
+	}
+}
+
+func (zc *ZendeskClient) cacheUser(u *User) {
+	if u == nil || u.ID == 0 {
+		return
+	}
+	zc.cacheMu.Lock()
+	defer zc.cacheMu.Unlock()
+	zc.expireCachesLocked()
+	if zc.requesterCache == nil {
+		zc.requesterCache = make(map[int64]*User)
+	}
+	zc.requesterCache[u.ID] = u
 }
 
 // SLAPolicyMetric represents SLA metrics for a ticket.
@@ -91,8 +123,10 @@ type Organization struct {
 	Name string `json:"name"`
 }
 
-// PollingState tracks the state of Zendesk polling
+// PollingState tracks the state of Zendesk polling.
 type PollingState struct {
+	// lastPollTime is when the previous successful poll STARTED its searches.
+	// Anything created or updated after it has not been processed yet.
 	lastPollTime time.Time
 }
 
@@ -101,6 +135,33 @@ func NewPollingState() *PollingState {
 	return &PollingState{
 		lastPollTime: time.Now().Add(-5 * time.Minute), // Start 5 minutes before now
 	}
+}
+
+// searchOverlap widens each poll's search window backwards. Zendesk search can
+// take a few minutes to index a change, so a ticket updated just before a poll
+// may only become searchable after it. Alerts are de-duplicated against the
+// alert log, so re-seeing a ticket inside the overlap is harmless.
+const searchOverlap = 5 * time.Minute
+
+// maxCatchUp bounds how far back new-ticket and update alerts reach after an
+// outage, so a long gap does not flood Slack with day-old alerts.
+const maxCatchUp = 24 * time.Hour
+
+// PollWindow is the span a poll is responsible for: changes after Since (the
+// previous poll's start) up to Now (this poll's start).
+type PollWindow struct {
+	Since time.Time
+	Now   time.Time
+}
+
+// from is the earliest change time this poll alerts on: the previous poll's
+// start minus the search overlap, but never more than maxCatchUp ago.
+func (w PollWindow) from() time.Time {
+	from := w.Since.Add(-searchOverlap)
+	if floor := w.Now.Add(-maxCatchUp); from.Before(floor) {
+		from = floor
+	}
+	return from
 }
 
 // NewZendeskClient initializes a new ZendeskClient using configuration from the database.
@@ -236,7 +297,7 @@ func (zc *ZendeskClient) getJSON(ctx context.Context, url string, out interface{
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
-func processTickets(ctx context.Context, db db.Database, tickets []zendesk.Ticket, slaData map[int64]SLAInfo, sseServer *middlewares.SSEServer, slackService *SlackService, zc *ZendeskClient, pollingState *PollingState) {
+func processTickets(ctx context.Context, db db.Database, tickets []zendesk.Ticket, slaData map[int64]SLAInfo, sseServer *middlewares.SSEServer, slackService *SlackService, zc *ZendeskClient, window PollWindow) {
 	userAlerts, err := models.GetAllTagAlerts(db)
 	if err != nil {
 		log.Printf("Error fetching user alerts: %v", err)
@@ -248,6 +309,29 @@ func processTickets(ctx context.Context, db db.Database, tickets []zendesk.Ticke
 	tagIndex := buildTagIndex(userAlerts)
 	processedTickets := make(map[int64]bool)
 
+	// First pass: match rules, and collect the tickets whose latest comment an
+	// update rule needs, so each is looked up once per poll (concurrently).
+	matches := make(map[int64][]models.TagAlert, len(tickets))
+	var needComments []int64
+	for idx := range tickets {
+		ticket := &tickets[idx]
+		if _, seen := matches[ticket.ID]; seen {
+			continue
+		}
+		matched := matchAlertsForTicket(ticket, tagIndex)
+		matches[ticket.ID] = matched
+		for i := range matched {
+			if matched[i].AlertType == AlertTypeTicketUpdate && isUpdatedTicket(ticket, window.from()) {
+				needComments = append(needComments, ticket.ID)
+				break
+			}
+		}
+	}
+	var comments map[int64]CommentInfo
+	if len(needComments) > 0 && zc != nil {
+		comments = NewCommentFetcher(zc, 4).FetchBatch(ctx, needComments)
+	}
+
 	for idx := range tickets {
 		ticket := &tickets[idx]
 		if processedTickets[ticket.ID] {
@@ -255,48 +339,63 @@ func processTickets(ctx context.Context, db db.Database, tickets []zendesk.Ticke
 			continue
 		}
 
-		matchedAlerts := matchAlertsForTicket(ticket, tagIndex)
+		matchedAlerts := matches[ticket.ID]
 		for i := range matchedAlerts {
 			alert := &matchedAlerts[i]
 			switch alert.AlertType {
 			case AlertTypeNewTicket:
-				if isNewTicket(ticket) {
-					logging.Debug(logging.AreaPolling, "Ticket #%d: new_ticket -> sending alert", ticket.ID)
-					sendGenericAlert(ctx, db, alert, ticket, slaData, slackService, zc)
-				} else {
-					if err := models.CreateSkippedAlert(ctx, db, &models.SkippedAlert{
-						TicketID:   int64(ticket.ID),
-						UserID:     int64(alert.User.ID),
-						Tag:        alert.Tag,
-						AlertType:  alert.AlertType,
-						SkipReason: models.SkipReasonNewTicketOutsideWindow,
-					}); err != nil {
-						log.Printf("Failed to record skipped alert: %v", err)
-					}
+				if !isNewTicket(ticket, window) {
+					recordSkip(ctx, db, alert, ticket, models.SkipReasonNewTicketOutsideWindow)
+					continue
 				}
+				if alreadyAlerted(ctx, db, alert, ticket, AlertTypeNewTicket, time.Time{}) {
+					continue // seen again inside the search overlap
+				}
+				logging.Debug(logging.AreaPolling, "Ticket #%d: new_ticket -> sending alert", ticket.ID)
+				sendGenericAlert(ctx, db, alert, ticket, slaData, slackService, zc)
 			case AlertTypeTicketUpdate:
-				skipReason := shouldSendUpdateAlertWithReason(ticket, pollingState, zc)
-				if skipReason == "" {
+				skipReason, commentAt := updateAlertDecision(ticket, window, comments)
+				switch {
+				case skipReason == models.SkipReasonUpdateNotModified:
+					// An unchanged ticket from the SLA list: nothing to report.
+				case skipReason != "":
+					recordSkip(ctx, db, alert, ticket, skipReason)
+				case alreadyAlerted(ctx, db, alert, ticket, AlertTypeTicketUpdate, commentAt):
+					// This comment was already alerted on (search overlap).
+				default:
 					sendGenericAlert(ctx, db, alert, ticket, slaData, slackService, zc)
-				} else {
-					if err := models.CreateSkippedAlert(ctx, db, &models.SkippedAlert{
-						TicketID:   int64(ticket.ID),
-						UserID:     int64(alert.User.ID),
-						Tag:        alert.Tag,
-						AlertType:  alert.AlertType,
-						SkipReason: skipReason,
-					}); err != nil {
-						log.Printf("Failed to record skipped alert: %v", err)
-					}
 				}
 			case AlertTypeSLABreach, AlertTypeSLAReply, AlertTypeSLAResolution:
-				handleSLAAlerts(ctx, db, alert, ticket, slaData, slackService, zc)
+				handleSLAAlerts(ctx, db, alert, ticket, slaData, slackService, zc, window.Now)
 			}
 		}
 		processedTickets[ticket.ID] = true
 	}
 	middlewares.AddGlobalNotification(sseServer, "Ticket processing complete", fmt.Sprintf("Processed %v tickets...", len(tickets)), "success")
 	log.Printf("Ticket processing complete. Processed %d tickets...\n", len(tickets))
+}
+
+func recordSkip(ctx context.Context, db db.Database, alert *models.TagAlert, ticket *zendesk.Ticket, reason string) {
+	if err := models.CreateSkippedAlert(ctx, db, &models.SkippedAlert{
+		TicketID:   ticket.ID,
+		UserID:     int64(alert.User.ID),
+		Tag:        alert.Tag,
+		AlertType:  alert.AlertType,
+		SkipReason: reason,
+	}); err != nil {
+		log.Printf("Failed to record skipped alert: %v", err)
+	}
+}
+
+// alreadyAlerted reports whether this user was already sent alertType for the
+// ticket at or after `since` (zero = ever).
+func alreadyAlerted(ctx context.Context, db db.Database, alert *models.TagAlert, ticket *zendesk.Ticket, alertType string, since time.Time) bool {
+	sent, err := models.HasAlertLogSince(ctx, db, int64(alert.User.ID), ticket.ID, alertType, since)
+	if err != nil {
+		log.Printf("Alert de-duplication check failed for ticket %d: %v", ticket.ID, err)
+		return false
+	}
+	return sent
 }
 
 func buildTagIndex(userAlerts []models.TagAlert) map[string][]models.TagAlert {
@@ -346,29 +445,28 @@ func matchAlertsForTicket(ticket *zendesk.Ticket, tagIndex map[string][]models.T
 	return matched
 }
 
-// shouldSendUpdateAlertWithReason returns an empty string if the alert should
-// be sent, or a skip reason constant if it should be skipped.
-func shouldSendUpdateAlertWithReason(ticket *zendesk.Ticket, pollingState *PollingState, zc *ZendeskClient) string {
-	if !isUpdatedTicket(ticket, pollingState.lastPollTime) {
-		logging.Debug(logging.AreaPolling, "Ticket #%d: ticket_update -> not updated since lastPoll=%s",
-			ticket.ID, pollingState.lastPollTime.Format(time.RFC3339))
-		return models.SkipReasonUpdateNotModified
+// updateAlertDecision decides whether a ticket_update alert is due. It returns
+// an empty skip reason and the comment's time when the latest public comment is
+// from the end user and falls inside this poll's window.
+func updateAlertDecision(ticket *zendesk.Ticket, window PollWindow, comments map[int64]CommentInfo) (string, time.Time) {
+	from := window.from()
+	if !isUpdatedTicket(ticket, from) {
+		return models.SkipReasonUpdateNotModified, time.Time{}
 	}
-
-	lastPublicCommentTime, isEndUser, err := zc.GetLastPublicCommentTime(ticket.ID)
-	if err != nil {
-		log.Printf("Skipping ticket %d: %v", ticket.ID, err)
-		return models.SkipReasonUpdateNoEndUserComment
+	info, ok := comments[ticket.ID]
+	if !ok || info.Error != nil {
+		if ok {
+			log.Printf("Skipping update alert for ticket %d: %v", ticket.ID, info.Error)
+		}
+		return models.SkipReasonUpdateNoEndUserComment, time.Time{}
 	}
-
-	if lastPublicCommentTime.After(pollingState.lastPollTime) && isEndUser {
+	if info.IsEndUser && info.LastPublicCommentTime.After(from) {
 		logging.Debug(logging.AreaPolling, "Ticket #%d: ticket_update -> sendAlert=true (comment at %s by end-user)",
-			ticket.ID, lastPublicCommentTime.Format(time.RFC3339))
-		return ""
+			ticket.ID, info.LastPublicCommentTime.Format(time.RFC3339))
+		return "", info.LastPublicCommentTime
 	}
-
-	log.Printf("Skipping ticket update for #%d - no new comment from end user", ticket.ID)
-	return models.SkipReasonUpdateNoEndUserComment
+	logging.Debug(logging.AreaPolling, "Ticket #%d: ticket_update -> no new end-user comment", ticket.ID)
+	return models.SkipReasonUpdateNoEndUserComment, time.Time{}
 }
 
 func sendGenericAlert(ctx context.Context, database db.Database, alert *models.TagAlert, ticket *zendesk.Ticket, slaData map[int64]SLAInfo, slackService *SlackService, zc *ZendeskClient) {
@@ -394,7 +492,7 @@ func sendGenericAlert(ctx context.Context, database db.Database, alert *models.T
 	}
 }
 
-func handleSLAAlerts(ctx context.Context, database db.Database, alert *models.TagAlert, ticket *zendesk.Ticket, slaData map[int64]SLAInfo, slackService *SlackService, zc *ZendeskClient) {
+func handleSLAAlerts(ctx context.Context, database db.Database, alert *models.TagAlert, ticket *zendesk.Ticket, slaData map[int64]SLAInfo, slackService *SlackService, zc *ZendeskClient, now time.Time) {
 	logging.Debug(logging.AreaSLA, "Ticket #%d: processing SLA alert (user alertType=%s, user=%d(%s))",
 		ticket.ID, alert.AlertType, alert.User.ID, alert.User.Email)
 
@@ -407,7 +505,7 @@ func handleSLAAlerts(ctx context.Context, database db.Database, alert *models.Ta
 	logging.Debug(logging.AreaSLA, "Ticket #%d: has %d SLA metrics to evaluate", ticket.ID, len(slaInfo.PolicyMetrics))
 
 	for i, metric := range slaInfo.PolicyMetrics {
-		label, color, metricType, matches := SlaConditionMatches(&metric)
+		label, color, metricType, matches := slaConditionMatchesAt(&metric, now)
 		logging.Debug(logging.AreaSLA, "Ticket #%d: metric[%d] %q stage=%q -> matches=%v label=%q metricType=%q",
 			ticket.ID, i, metric.Metric, metric.Stage, matches, label, metricType)
 
@@ -453,7 +551,7 @@ func handleSLAAlerts(ctx context.Context, database db.Database, alert *models.Ta
 			continue
 		}
 
-		if isDuplicateSLAAlert(ctx, database, alert, ticket, alertType, metricType, label) {
+		if isDuplicateSLAAlert(ctx, database, alert, ticket, alertType, metricType, label, metric.BreachAt) {
 			continue
 		}
 
@@ -493,7 +591,14 @@ func metricTypeToAlertType(metricType string) string {
 	}
 }
 
-func isDuplicateSLAAlert(ctx context.Context, database db.Database, alert *models.TagAlert, ticket *zendesk.Ticket, alertType, metricType, label string) bool {
+// sameSLACycleTolerance absorbs rounding in breach_at between polls. A larger
+// move means a new countdown (for example next_reply_time restarting after the
+// customer writes back, or a resolution SLA resuming after a pause).
+const sameSLACycleTolerance = time.Minute
+
+// isDuplicateSLAAlert reports whether this user was already alerted for the
+// same SLA countdown (same breach_at) at the same urgency label.
+func isDuplicateSLAAlert(ctx context.Context, database db.Database, alert *models.TagAlert, ticket *zendesk.Ticket, alertType, metricType, label string, breachAt time.Time) bool {
 	existingAlert, err := models.GetSLAAlertCache(ctx, database, int(alert.User.ID), int(ticket.ID), alertType, metricType)
 	if err != nil {
 		logging.Debug(logging.AreaCache, "Ticket #%d: no cache entry for user=%d type=%s metric=%s -> will alert",
@@ -501,8 +606,13 @@ func isDuplicateSLAAlert(ctx context.Context, database db.Database, alert *model
 		return false
 	}
 
-	if existingAlert.Label == label {
-		logging.Debug(logging.AreaCache, "Ticket #%d: cache hit, same label=%q -> SKIPPING (dedup)",
+	drift := existingAlert.BreachAt.Sub(breachAt)
+	if drift < 0 {
+		drift = -drift
+	}
+	sameCycle := breachAt.IsZero() || drift <= sameSLACycleTolerance
+	if existingAlert.Label == label && sameCycle {
+		logging.Debug(logging.AreaCache, "Ticket #%d: cache hit, same label=%q and breach_at -> SKIPPING (dedup)",
 			ticket.ID, label)
 		if err := models.CreateSkippedAlert(ctx, database, &models.SkippedAlert{
 			TicketID:   int64(ticket.ID),
@@ -518,8 +628,8 @@ func isDuplicateSLAAlert(ctx context.Context, database db.Database, alert *model
 		return true
 	}
 
-	logging.Debug(logging.AreaCache, "Ticket #%d: cache hit, label changed %q -> %q, clearing old entry",
-		ticket.ID, existingAlert.Label, label)
+	logging.Debug(logging.AreaCache, "Ticket #%d: cache hit, label %q -> %q, breach_at %s -> %s (new cycle=%v), clearing old entry",
+		ticket.ID, existingAlert.Label, label, existingAlert.BreachAt.Format(time.RFC3339), breachAt.Format(time.RFC3339), !sameCycle)
 	if err := models.ClearSLAAlertCache(ctx, database, existingAlert.ID); err != nil {
 		log.Printf("Failed to clear SLA alert cache: %v", err)
 	}
@@ -550,6 +660,11 @@ const MaxBreachAge = 24 * time.Hour
 // SlaConditionMatches checks if the SLA condition matches the threshold for sending alerts.
 // Returns: label, color, metricType, shouldAlert
 func SlaConditionMatches(metric *SLAPolicyMetric) (string, string, string, bool) {
+	return slaConditionMatchesAt(metric, time.Now())
+}
+
+// slaConditionMatchesAt is SlaConditionMatches evaluated at a given time.
+func slaConditionMatchesAt(metric *SLAPolicyMetric, now time.Time) (string, string, string, bool) {
 	logging.Debug(logging.AreaSLA, "SlaConditionMatches: evaluating metric=%q stage=%q breach_at=%s",
 		metric.Metric, metric.Stage, metric.BreachAt.Format(time.RFC3339))
 
@@ -573,7 +688,7 @@ func SlaConditionMatches(metric *SLAPolicyMetric) (string, string, string, bool)
 		return "", "", "", false
 	}
 
-	timeRemaining := time.Until(metric.BreachAt)
+	timeRemaining := metric.BreachAt.Sub(now)
 	logging.Debug(logging.AreaSLA, "SlaConditionMatches: metricType=%s timeRemaining=%s", metricType, timeRemaining.Round(time.Second))
 
 	thresholds := ActiveSLAThresholds()
@@ -595,26 +710,17 @@ func SlaConditionMatches(metric *SLAPolicyMetric) (string, string, string, bool)
 	return "", "", "", false
 }
 
-// Helper function to check if a tag matches.
-func tagMatches(alertTag string, ticketTags []string) bool {
-	for _, tag := range ticketTags {
-		if tag == alertTag {
-			return true
-		}
-	}
-	return false
+// isNewTicket reports whether a ticket was created inside this poll's window
+// (since the previous poll started, widened by the search overlap). A fixed
+// "last 5 minutes" check missed tickets created just after a poll, because
+// polls are 5 minutes apart plus however long each poll takes.
+func isNewTicket(ticket *zendesk.Ticket, window PollWindow) bool {
+	return ticket.CreatedAt != nil && ticket.CreatedAt.After(window.from())
 }
 
-// Helper function to determine if a ticket is new.
-func isNewTicket(ticket *zendesk.Ticket) bool {
-	// Check if ticket was created in the last 5 minutes
-	threshold := time.Now().Add(-5 * time.Minute)
-	return ticket.CreatedAt.After(threshold)
-}
-
-// Helper function to determine if a ticket is updated.
-func isUpdatedTicket(ticket *zendesk.Ticket, lastPollTime time.Time) bool {
-	return ticket.UpdatedAt.After(lastPollTime)
+// isUpdatedTicket reports whether a ticket changed after the given time.
+func isUpdatedTicket(ticket *zendesk.Ticket, since time.Time) bool {
+	return ticket.UpdatedAt != nil && ticket.UpdatedAt.After(since)
 }
 
 // Log the alert.
@@ -628,6 +734,7 @@ func logAlert(alert *models.TagAlert, ticket *zendesk.Ticket, alertType string) 
 // within a single polling cycle.
 func (zc *ZendeskClient) GetRequesterByID(userID int64) (*User, error) {
 	zc.cacheMu.Lock()
+	zc.expireCachesLocked()
 	cached, ok := zc.requesterCache[userID]
 	zc.cacheMu.Unlock()
 	if ok {
@@ -672,6 +779,7 @@ func (zc *ZendeskClient) GetRequesterByID(userID int64) (*User, error) {
 // Results are cached for the lifetime of the ZendeskClient.
 func (zc *ZendeskClient) GetOrganizationByID(organizationID int64) (*Organization, error) {
 	zc.cacheMu.Lock()
+	zc.expireCachesLocked()
 	cachedOrg, ok := zc.organizationCache[organizationID]
 	zc.cacheMu.Unlock()
 	if ok {
@@ -712,58 +820,58 @@ func (zc *ZendeskClient) GetOrganizationByID(organizationID int64) (*Organizatio
 	return &result.Organization, nil
 }
 
-// GetLastPublicCommentTime retrieves the timestamp of the last public comment on a ticket
-// and determines if the comment was made by an end user.
-func (zc *ZendeskClient) GetLastPublicCommentTime(ticketID int64) (time.Time, bool, error) {
+// GetLastPublicCommentTime returns when the most recent PUBLIC comment on a
+// ticket was made and whether its author is an end user. Comments are read
+// newest first, with authors side-loaded, so this is usually one API call no
+// matter how long the ticket's history is. Internal notes are skipped.
+func (zc *ZendeskClient) GetLastPublicCommentTime(ctx context.Context, ticketID int64) (time.Time, bool, error) {
 	logging.Debug(logging.AreaZendesk, "GetLastPublicCommentTime: fetching comments for ticket=%d", ticketID)
-	var lastPublicCommentTime time.Time
-	var isEndUser bool
+	next := zc.apiURL(fmt.Sprintf("/api/v2/tickets/%d/comments.json?sort_order=desc&per_page=%d&include=users", ticketID, commentPageSize))
 
-	ops := zendesk.NewPaginationOptions()
-	ops.PageSize = 10
-	ops.Id = ticketID
-	it := zc.client.GetTicketCommentsIterator(context.Background(), ops)
-
-	commentCount := 0
-	for it.HasMore() {
-		comments, err := it.GetNext()
-		if err != nil {
-			return time.Time{}, false, fmt.Errorf("failed to retrieve comments for ticket %d: %v", ticketID, err)
+	scanned := 0
+	for page := 0; next != "" && page < maxCommentPages; page++ {
+		var out struct {
+			Comments []struct {
+				AuthorID  int64     `json:"author_id"`
+				Public    *bool     `json:"public"`
+				CreatedAt time.Time `json:"created_at"`
+			} `json:"comments"`
+			Users    []User `json:"users"`
+			NextPage string `json:"next_page"`
 		}
-
-		if len(comments) == 0 {
-			continue
+		if err := zc.getJSON(ctx, next, &out); err != nil {
+			return time.Time{}, false, fmt.Errorf("failed to retrieve comments for ticket %d: %w", ticketID, err)
 		}
-		commentCount += len(comments)
-
-		lastComment := comments[len(comments)-1]
-
-		if lastComment.Public != nil && *lastComment.Public {
-			commentTime := lastComment.CreatedAt
-			if commentTime.After(lastPublicCommentTime) {
-				lastPublicCommentTime = commentTime
-
-				requester, err := zc.GetRequesterByID(lastComment.AuthorID)
-				if err != nil {
-					return time.Time{}, false, fmt.Errorf("failed to retrieve author details for ticket %d: %v", ticketID, err)
-				}
-
-				isEndUser = (requester.Role == "end-user")
-				logging.Debug(logging.AreaZendesk, "GetLastPublicCommentTime: ticket=%d lastPublicComment at %s by authorID=%d role=%s isEndUser=%v",
-					ticketID, commentTime.Format(time.RFC3339), lastComment.AuthorID, requester.Role, isEndUser)
+		for i := range out.Users {
+			zc.cacheUser(&out.Users[i])
+		}
+		for _, c := range out.Comments {
+			scanned++
+			if c.Public == nil || !*c.Public {
+				continue
 			}
+			author, err := zc.GetRequesterByID(c.AuthorID)
+			if err != nil {
+				return time.Time{}, false, fmt.Errorf("failed to retrieve author details for ticket %d: %w", ticketID, err)
+			}
+			isEndUser := author.Role == "end-user"
+			logging.Debug(logging.AreaZendesk, "GetLastPublicCommentTime: ticket=%d lastPublicComment at %s by authorID=%d role=%s (scanned %d)",
+				ticketID, c.CreatedAt.Format(time.RFC3339), c.AuthorID, author.Role, scanned)
+			return c.CreatedAt, isEndUser, nil
 		}
+		next = out.NextPage
 	}
 
-	if lastPublicCommentTime.IsZero() {
-		logging.Debug(logging.AreaZendesk, "GetLastPublicCommentTime: ticket=%d no public comments found (%d total comments)", ticketID, commentCount)
-		return time.Time{}, false, fmt.Errorf("no public comments found for ticket %d", ticketID)
-	}
-
-	logging.Debug(logging.AreaZendesk, "GetLastPublicCommentTime: ticket=%d result: time=%s isEndUser=%v (scanned %d comments)",
-		ticketID, lastPublicCommentTime.Format(time.RFC3339), isEndUser, commentCount)
-	return lastPublicCommentTime, isEndUser, nil
+	logging.Debug(logging.AreaZendesk, "GetLastPublicCommentTime: ticket=%d no public comments found (%d scanned)", ticketID, scanned)
+	return time.Time{}, false, fmt.Errorf("no public comments found for ticket %d", ticketID)
 }
+
+const (
+	commentPageSize = 10
+	// maxCommentPages stops a ticket with an enormous run of internal notes
+	// from costing unbounded API calls.
+	maxCommentPages = 5
+)
 
 // ListAllTags fetches all tags from the Zendesk account using the Tags API.
 // It paginates through all results and returns deduplicated tag names.

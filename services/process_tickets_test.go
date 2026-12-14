@@ -71,8 +71,10 @@ func TestIsDuplicateSLAAlert(t *testing.T) {
 	ticket := zendesk.Ticket{}
 	ticket.ID = 100
 
+	breachAt := time.Now().Add(2 * time.Hour).Truncate(time.Second)
+
 	t.Run("no existing cache entry", func(t *testing.T) {
-		isDup := isDuplicateSLAAlert(ctx, database, &alert, &ticket, AlertTypeSLAReply, MetricTypeReply, "Less than 3 hours remaining")
+		isDup := isDuplicateSLAAlert(ctx, database, &alert, &ticket, AlertTypeSLAReply, MetricTypeReply, "Less than 3 hours remaining", breachAt)
 		assert.False(t, isDup)
 	})
 
@@ -82,18 +84,30 @@ func TestIsDuplicateSLAAlert(t *testing.T) {
 			TicketID:   100,
 			AlertType:  AlertTypeSLAReply,
 			MetricType: MetricTypeReply,
-			BreachAt:   time.Now().Add(2 * time.Hour),
+			BreachAt:   breachAt,
 			Label:      "Less than 3 hours remaining",
 		}
 		err := models.CreateSLAAlertCache(ctx, database, &entry)
 		require.NoError(t, err)
 
-		isDup := isDuplicateSLAAlert(ctx, database, &alert, &ticket, AlertTypeSLAReply, MetricTypeReply, "Less than 3 hours remaining")
+		isDup := isDuplicateSLAAlert(ctx, database, &alert, &ticket, AlertTypeSLAReply, MetricTypeReply, "Less than 3 hours remaining", breachAt)
 		assert.True(t, isDup)
 	})
 
 	t.Run("different label clears old and is not duplicate", func(t *testing.T) {
-		isDup := isDuplicateSLAAlert(ctx, database, &alert, &ticket, AlertTypeSLAReply, MetricTypeReply, "Less than 2 hours remaining")
+		isDup := isDuplicateSLAAlert(ctx, database, &alert, &ticket, AlertTypeSLAReply, MetricTypeReply, "Less than 2 hours remaining", breachAt)
+		assert.False(t, isDup)
+	})
+
+	// A new countdown (next_reply_time restarting after the customer writes
+	// back) that reaches the same label as the previous one must still alert.
+	t.Run("same label but new breach_at is a new SLA cycle", func(t *testing.T) {
+		require.NoError(t, models.CreateSLAAlertCache(ctx, database, &models.SLAAlertCache{
+			UserID: int64(user.ID), TicketID: 101, AlertType: AlertTypeSLAReply, MetricType: MetricTypeReply,
+			BreachAt: time.Now().Add(-3 * time.Hour), Label: "Less than 1 hour remaining",
+		}))
+		other := zendesk.Ticket{ID: 101}
+		isDup := isDuplicateSLAAlert(ctx, database, &alert, &other, AlertTypeSLAReply, MetricTypeReply, "Less than 1 hour remaining", time.Now().Add(50*time.Minute))
 		assert.False(t, isDup)
 	})
 }
